@@ -6,6 +6,7 @@ import { ResellerProductImagesModal } from './ResellerProductImagesModal';
 import { ImageLightboxModal } from '../common/ImageLightboxModal';
 import { generateMarketingContent } from '../../lib/smdAssistIa';
 import { downloadShopeeMassCreationCSV, saveCustomShopeeTemplate, getCustomShopeeTemplateMeta, clearCustomShopeeTemplate } from '../../lib/shopeeExporter';
+import { downloadMarketplaceCSV } from '../../lib/marketplaceExporters';
 
 export const MediaKitModal = ({ product, onClose, onOpenRegister }) => {
   const { showNotification, currentUser } = useStore();
@@ -272,6 +273,21 @@ export const MediaKitModal = ({ product, onClose, onOpenRegister }) => {
                     title="Baixar este produto formatado para o Carregamento em Massa da Shopee"
                   >
                     <FileSpreadsheet size={15} /> Baixar Planilha Shopee (Excel .XLSX)
+                  </button>
+
+                  <button
+                    onClick={async () => {
+                      if (!isAuthenticated) {
+                        handleProtectedAction('baixar a planilha de cadastro em massa do Mercado Livre');
+                        return;
+                      }
+                      const ok = await downloadMarketplaceCSV('mercadolivre', [product], 2.2);
+                      if (ok) showNotification(`Planilha Mercado Livre (.CSV) de "${product.title}" baixada com sucesso!`);
+                    }}
+                    className="w-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/40 rounded-xl justify-center text-xs font-bold py-2.5 flex items-center gap-2 shadow-sm transition active:scale-95"
+                    title="Baixar este produto formatado para importação em massa no Mercado Livre"
+                  >
+                    <FileSpreadsheet size={15} className="text-amber-500" /> Baixar Planilha Mercado Livre (.CSV)
                   </button>
 
                   {customTemplateMeta ? (

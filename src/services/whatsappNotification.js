@@ -35,6 +35,27 @@ export function formatWhatsAppNumber(phone) {
 }
 
 /**
+ * Busca telefone com múltiplos fallbacks (pedido, customerData, ou perfil do revendedor no localStorage)
+ */
+export function getResellerPhoneFallback(order) {
+  if (!order) return '';
+  if (order.resellerPhone) return order.resellerPhone;
+  if (order.phone) return order.phone;
+  if (order.customerData?.phone) return order.customerData.phone;
+  if (typeof window !== 'undefined' && order.resellerEmail) {
+    try {
+      const usersStr = localStorage.getItem('smd_users');
+      if (usersStr) {
+        const users = JSON.parse(usersStr);
+        const match = users.find(u => u.email?.toLowerCase() === order.resellerEmail?.toLowerCase());
+        if (match?.phone) return match.phone;
+      }
+    } catch (e) {}
+  }
+  return '';
+}
+
+/**
  * Gera mensagem formatada para WhatsApp de acordo com o estágio do pedido
  */
 export function generateWhatsAppMessage(order, eventType = NOTIFICATION_EVENTS.ORDER_CREATED) {
@@ -87,14 +108,19 @@ export function generateWhatsAppMessage(order, eventType = NOTIFICATION_EVENTS.O
       );
 
     case NOTIFICATION_EVENTS.ORDER_SHIPPED:
+      const trackingUrl = trackingCode && trackingCode !== 'Disponível em breve'
+        ? `\n🔗 *Rastreamento:* https://linketrack.com/track?codigo=${encodeURIComponent(trackingCode)}\n`
+        : '';
+
       return (
         `🚚 *SEU PEDIDO FOI DESPACHADO!* 🚚\n\n` +
         `Olá, *${resellerName}*!\n` +
         `Ótima notícia: o pedido *#${orderId}* já foi despachado pela fábrica SMD Drop!\n\n` +
         `👤 *Cliente:* ${customerName}\n` +
         `🏷️ *Canal:* ${marketplace}\n` +
-        `📍 *Código de Rastreamento:* *${trackingCode}*\n\n` +
-        `Seu cliente receberá o pacote com a sua identificação na etiqueta e embalagem 100% cega.\n` +
+        `📍 *Código de Rastreamento:* *${trackingCode}*` +
+        trackingUrl +
+        `\n📦 *Embalagem:* 100% cega e neutra com seus dados na etiqueta de envio.\n` +
         `Boas vendas e conte sempre com a SMD Drop!`
       );
 
@@ -130,7 +156,7 @@ export function openWhatsAppNotification(phone, message) {
  * Disparo automático com fallback (chama API backend se existir ou retorna link)
  */
 export async function notifyResellerViaWhatsApp({ order, phone, eventType, autoOpen = false }) {
-  const targetPhone = phone || order.resellerPhone || order.phone || '';
+  const targetPhone = phone || getResellerPhoneFallback(order);
   const message = generateWhatsAppMessage(order, eventType);
 
   // 1. Tentar webhook serverless se configurado

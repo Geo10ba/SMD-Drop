@@ -26,7 +26,8 @@ import {
 import { 
   openWhatsAppNotification, 
   generateWhatsAppMessage, 
-  NOTIFICATION_EVENTS 
+  NOTIFICATION_EVENTS,
+  getResellerPhoneFallback 
 } from '../../services/whatsappNotification';
 import {
   generateTelegramMessage,
@@ -393,15 +394,20 @@ export const OrderDetailsModal = ({ order, onClose }) => {
                   else if (normStage === 'enviado' || normStage === 'despachado') evt = NOTIFICATION_EVENTS.ORDER_SHIPPED;
                   else if (normStage === 'embalagem_etiquetagem' || normStage === 'conferencia_qualidade') evt = NOTIFICATION_EVENTS.ORDER_READY;
 
-                  const phone = order.customerData?.phone || order.phone || order.resellerPhone;
+                  const phone = getResellerPhoneFallback(order);
                   const msg = generateWhatsAppMessage({ ...order, trackingCode, status }, evt);
                   openWhatsAppNotification(phone, msg);
                   showNotification(`Link do WhatsApp gerado para o pedido #${order.id}!`, 'success');
                 }}
-                className="btn-secondary text-xs font-bold py-2 px-3 flex items-center gap-1.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 shadow-sm"
+                className={`btn-secondary text-xs font-bold py-2 px-3 flex items-center gap-1.5 shadow-sm transition-all ${
+                  normStage === 'enviado' || normStage === 'despachado'
+                    ? 'border-2 border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/25 font-black ring-1 ring-emerald-500/40'
+                    : 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                }`}
                 title="Disparar notificação no WhatsApp do Revendedor"
               >
-                <MessageSquare size={14} className="text-emerald-500" /> Avisar no WhatsApp
+                <MessageSquare size={14} className="text-emerald-500" />
+                {normStage === 'enviado' || normStage === 'despachado' ? '📲 Enviar Rastreio (WhatsApp)' : 'Avisar no WhatsApp'}
               </button>
 
               <button

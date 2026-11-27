@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useStore } from '../../context/StoreContext';
 import { ResellerProductImagesModal } from './ResellerProductImagesModal';
+import { ResellerTiersModal } from './ResellerTiersModal';
+import { calculateResellerTier } from '../../utils/resellerTiers';
 import { 
   TrendingUp, 
   DollarSign, 
@@ -20,7 +22,9 @@ import {
   CheckCircle,
   XCircle,
   Image as ImageIcon,
-  MessageSquare
+  MessageSquare,
+  Zap,
+  ChevronRight
 } from 'lucide-react';
 
 export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) => {
@@ -28,6 +32,7 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
 
   const [activeTab, setActiveTab] = useState('analytics'); // 'analytics', 'orders', 'profile', 'suggested'
   const [managingImagesProduct, setManagingImagesProduct] = useState(null);
+  const [isTiersModalOpen, setIsTiersModalOpen] = useState(false);
 
   // Filter reseller specific orders and suggested products
   const resellerOrders = orders.filter(
@@ -46,6 +51,7 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
   }, 0);
   const totalNetProfit = Math.max(0, estimatedRevenue - totalCost);
   const avgMargin = estimatedRevenue > 0 ? ((totalNetProfit / estimatedRevenue) * 100).toFixed(1) : "0.0";
+  const tierProgression = calculateResellerTier(resellerOrders.length);
 
   // Profile Form State
   const [profileForm, setProfileForm] = useState({
@@ -97,9 +103,14 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
           <div>
             <div className="flex items-center gap-2 mb-2">
-              <span className="badge-gold uppercase tracking-widest text-[10px] inline-flex items-center gap-1">
-                <Award size={12} /> {currentUser.role === 'admin' ? 'ADMINISTRADOR DA FÁBRICA' : `PLANO ${currentUser.tier?.toUpperCase() || 'PARCEIRO'}`}
-              </span>
+              <button
+                type="button"
+                onClick={() => setIsTiersModalOpen(true)}
+                className="badge-gold uppercase tracking-widest text-[10px] inline-flex items-center gap-1 hover:scale-105 transition-transform cursor-pointer"
+                title="Clique para ver o progresso do seu plano e benefícios"
+              >
+                <Award size={12} /> {currentUser.role === 'admin' ? 'ADMINISTRADOR DA FÁBRICA' : tierProgression.current.badge.toUpperCase()}
+              </button>
               <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase">
                 CONTA APROVADA
               </span>
@@ -151,7 +162,56 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
       </div>
 
       {activeTab === 'analytics' && (
-        <div className="space-y-8 animate-fade-in">
+        <div className="space-y-6 animate-fade-in">
+          {/* Gamification & Tier Progress Card */}
+          <div className="p-6 rounded-3xl bg-gradient-to-r from-slate-900/95 via-slate-800/90 to-amber-950/40 border border-amber-500/30 text-white shadow-xl relative overflow-hidden">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative z-10">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="text-2xl font-black font-['Outfit'] text-amber-400 flex items-center gap-1.5">
+                    {tierProgression.current.badge}
+                  </span>
+                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    {tierProgression.orderCount} {tierProgression.orderCount === 1 ? 'pedido despachado' : 'pedidos despachados'}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-slate-300">
+                  {tierProgression.isMaxTier ? (
+                    <span className="text-cyan-300 font-bold">🎉 Nível Diamante Máximo Alcançado! Você tem fila prioritária no corte e gerente de contas exclusivo.</span>
+                  ) : (
+                    <span>
+                      Faltam apenas <strong className="text-amber-400">{tierProgression.ordersNeeded} {tierProgression.ordersNeeded === 1 ? 'pedido' : 'pedidos'}</strong> para subir para <strong className="text-white">{tierProgression.next?.badge}</strong> e acelerar seus prazos de entrega!
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsTiersModalOpen(true)}
+                className="btn-secondary text-xs font-bold py-2 px-3.5 border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer"
+              >
+                <Award size={14} className="text-amber-400" /> Ver Níveis & Benefícios
+              </button>
+            </div>
+
+            {/* Visual Animated Progress Bar */}
+            {!tierProgression.isMaxTier && (
+              <div className="mt-4 pt-3 border-t border-slate-700/60 space-y-1.5 relative z-10">
+                <div className="flex justify-between text-[11px] font-bold">
+                  <span className="text-slate-400">Progresso rumo ao {tierProgression.next?.badge}</span>
+                  <span className="text-amber-400">{tierProgression.progressPct}%</span>
+                </div>
+                <div className="w-full h-2.5 bg-slate-900/80 rounded-full overflow-hidden p-0.5 border border-slate-700">
+                  <div
+                    className="h-full bg-gradient-to-r from-amber-500 to-yellow-400 rounded-full transition-all duration-700 shadow-sm"
+                    style={{ width: `${tierProgression.progressPct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Reseller KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="glass-panel p-5 space-y-2">
@@ -623,6 +683,13 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
           onClose={() => setManagingImagesProduct(null)}
         />
       )}
+
+      {/* Reseller Tiers & Gamification Modal */}
+      <ResellerTiersModal
+        isOpen={isTiersModalOpen}
+        onClose={() => setIsTiersModalOpen(false)}
+        orderCount={resellerOrders.length}
+      />
     </div>
   );
 };

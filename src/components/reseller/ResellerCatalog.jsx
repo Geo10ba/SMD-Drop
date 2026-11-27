@@ -8,7 +8,10 @@ import { ProfitCalculatorModal } from './ProfitCalculatorModal';
 import { ExportCatalogModal } from './ExportCatalogModal';
 import { MagicImportModal } from './MagicImportModal';
 import { ResellerDashboard } from './ResellerDashboard';
+import { ResellerTiersModal } from './ResellerTiersModal';
+import { calculateResellerTier } from '../../utils/resellerTiers';
 import { VariationSelectionModal } from './VariationSelectionModal';
+import { calculateRealProfit } from '../../utils/channelPricing';
 import { 
   Ruler, 
   ShoppingBag, 
@@ -35,7 +38,8 @@ import {
   Volume2,
   VolumeX,
   Maximize2,
-  ShieldCheck
+  ShieldCheck,
+  Award
 } from 'lucide-react';
 import { ImageLightboxModal } from '../common/ImageLightboxModal';
 import { BlindShippingTrustModal } from '../common/BlindShippingTrustModal';
@@ -209,7 +213,8 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
     setItemsPerRow, 
     categories: globalCategories,
     currentUser,
-    companySettings
+    companySettings,
+    orders
   } = useStore();
 
   const isAdmin = currentUser?.role === 'admin' || currentUser?.email?.toLowerCase() === 'geovancalado@gmail.com';
@@ -237,6 +242,12 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
   const [previewProduct, setPreviewProduct] = useState(null);
   const [customPrices, setCustomPrices] = useState({});
   const [isTrustModalOpen, setIsTrustModalOpen] = useState(false);
+  const [isTiersModalOpen, setIsTiersModalOpen] = useState(false);
+
+  const userOrdersCount = currentUser && Array.isArray(orders)
+    ? orders.filter(o => o.resellerEmail === currentUser.email || o.resellerName?.toLowerCase().includes(currentUser.name?.toLowerCase().split(' ')[0])).length
+    : 0;
+  const currentTierInfo = calculateResellerTier(userOrdersCount);
 
   const handleCustomPriceChange = (productId, val) => {
     setCustomPrices((prev) => ({ ...prev, [productId]: val }));
@@ -445,6 +456,19 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
               </button>
             )}
           </div>
+
+          {/* Gamification Level Badge */}
+          {currentUser && (
+            <button
+              type="button"
+              onClick={() => setIsTiersModalOpen(true)}
+              className="px-3 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-xs font-black flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+              title="Clique para ver seu nível de revendedor e benefícios exclusivos"
+            >
+              <Award size={14} className="text-amber-500" />
+              <span>{currentTierInfo.current.badge}</span>
+            </button>
+          )}
 
           {/* Botão Mágico (Solicitar Orçamento / Importar Produto - Visível apenas para Usuários Logados) */}
           {currentUser && (
@@ -687,6 +711,39 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
                                   </div>
                                 </div>
                               )}
+
+                              {/* Lucro Líquido Real na Cara do Gol */}
+                              {(() => {
+                                const userSellPrice = customPrices[product.id] !== undefined 
+                                  ? Number(customPrices[product.id]) 
+                                  : Number(product.suggestedRetailPrice || minW * 2);
+                                const wholesaleForCalc = minW || Number(product.wholesalePrice || 0);
+                                if (wholesaleForCalc <= 0 || userSellPrice <= wholesaleForCalc) return null;
+                                const profitCalc = calculateRealProfit({
+                                  wholesaleCost: wholesaleForCalc,
+                                  salePrice: userSellPrice,
+                                  channelId: 'shopee_fge'
+                                });
+                                if (!profitCalc || profitCalc.netProfit <= 0) return null;
+                                return (
+                                  <div
+                                    onClick={() => setProfitModalProduct(product)}
+                                    className="mt-1 px-2 py-1 bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-emerald-500/15 border border-emerald-500/30 hover:border-emerald-500/60 rounded-lg flex items-center justify-between text-[10px] cursor-pointer transition shadow-sm group/profit"
+                                    title="Simulação líquida oficial Shopee/ML. Clique para abrir calculadora detalhada."
+                                  >
+                                    <div className="flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400">
+                                      <Sparkles size={11} className="text-amber-500 group-hover/profit:rotate-12 transition-transform" />
+                                      <span>Lucro Líquido:</span>
+                                    </div>
+                                    <div className="font-black text-emerald-700 dark:text-emerald-300 font-mono">
+                                      +R$ {profitCalc.netProfit.toFixed(2)}
+                                      <span className="text-[9px] font-semibold text-emerald-600/80 dark:text-emerald-400/80 ml-1">
+                                        ({profitCalc.netMarginPct.toFixed(0)}%)
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           )
                         ) : (
@@ -698,6 +755,9 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
                             <span className="text-[10px] font-extrabold text-amber-500 block">
                               🔒 Atacado Reservado
                             </span>
+                            <div className="mt-1 px-2 py-0.5 bg-emerald-500/10 border border-emerald-500/20 rounded text-[9px] font-bold text-emerald-500 text-center">
+                              💰 Lucro Médio de 40% a 60% p/ Revenda
+                            </div>
                           </div>
                         )}
                       </div>
@@ -905,6 +965,13 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
           onClose={() => setPreviewProduct(null)}
         />
       )}
+
+      {/* Modal de Níveis e Gamificação do Revendedor */}
+      <ResellerTiersModal
+        isOpen={isTiersModalOpen}
+        onClose={() => setIsTiersModalOpen(false)}
+        orderCount={userOrdersCount}
+      />
     </div>
   );
 };

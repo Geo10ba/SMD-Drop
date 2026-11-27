@@ -57,6 +57,7 @@ import {
 } from '../utils/productSerialization';
 import { validateOrder } from '../validators/schemas';
 import { DEFAULT_TERMS_OF_SERVICE, DEFAULT_PRIVACY_POLICY } from '../data/legalDocuments';
+import { playNotificationSound } from '../utils/audioAlert';
 
 // Re-exportações modulares para manter compatibilidade integral
 export {
@@ -1425,15 +1426,50 @@ export const StoreProvider = ({ children }) => {
 
     let unsubscribeRealtime = null;
     try {
+      const formatIncomingOrder = (raw) => {
+        if (!raw) return raw;
+        return {
+          id: raw.id,
+          resellerName: raw.reseller_name || raw.resellerName || 'Revendedor',
+          resellerEmail: raw.reseller_email || raw.resellerEmail || '',
+          wholesaleTotal: Number(raw.wholesale_total ?? raw.wholesaleTotal ?? 0) || 0,
+          total: Number(raw.total ?? raw.wholesale_total ?? raw.wholesaleTotal ?? 0) || 0,
+          status: raw.status || 'aguardando_impressao',
+          dispatchMode: raw.dispatch_mode || raw.dispatchMode || 'marketplace_label',
+          marketplace: raw.marketplace || 'Mercado Livre',
+          trackingCode: raw.tracking_code || raw.trackingCode || null,
+          labelPdf: raw.label_pdf || raw.labelPdf || null,
+          createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
+          items: Array.isArray(raw.items) ? raw.items.map((it) => ({
+            ...it,
+            unitWholesalePrice: Number(it.unitWholesalePrice ?? it.price ?? 0) || 0
+          })) : []
+        };
+      };
+
       unsubscribeRealtime = subscribeToRealtimeOrders((payload) => {
         if (payload.eventType === 'UPDATE' && payload.new) {
-          setOrdersState((prev) =>
-            prev.map((o) => (o.id === payload.new.id ? { ...o, ...payload.new } : o))
-          );
-        } else if (payload.eventType === 'INSERT' && payload.new) {
+          const updated = formatIncomingOrder(payload.new);
           setOrdersState((prev) => {
-            if (prev.some((o) => o.id === payload.new.id)) return prev;
-            return [payload.new, ...prev];
+            const existing = prev.find((o) => o.id === updated.id);
+            if (existing && existing.status !== updated.status) {
+              if (updated.status === 'pago' || updated.status === 'em_producao') {
+                playNotificationSound('payment_confirmed');
+                showNotification(`💰 Pagamento confirmado do Pedido #${String(updated.id).slice(0, 8)}!`, 'success');
+              } else if (updated.status === 'enviado') {
+                playNotificationSound('status_shipped');
+                showNotification(`📦 Pedido #${String(updated.id).slice(0, 8)} despachado com sucesso!`, 'success');
+              }
+            }
+            return prev.map((o) => (o.id === updated.id ? { ...o, ...updated } : o));
+          });
+        } else if (payload.eventType === 'INSERT' && payload.new) {
+          const inserted = formatIncomingOrder(payload.new);
+          playNotificationSound('order_arrived');
+          showNotification(`⚡ Novo pedido #${String(inserted.id).slice(0, 8)} recebido em tempo real!`, 'gold');
+          setOrdersState((prev) => {
+            if (prev.some((o) => o.id === inserted.id)) return prev;
+            return [inserted, ...prev];
           });
         }
       });

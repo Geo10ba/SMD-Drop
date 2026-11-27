@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { 
   openWhatsAppNotification, 
   generateWhatsAppMessage, 
-  NOTIFICATION_EVENTS 
+  NOTIFICATION_EVENTS,
+  getResellerPhoneFallback 
 } from '../../services/whatsappNotification';
 import {
   generateTelegramMessage,
@@ -13,6 +14,7 @@ import { PostalDeclarationModal } from './PostalDeclarationModal';
 import { ProductionOrderModal } from './ProductionOrderModal';
 import { FiscalResolutionModal } from './FiscalResolutionModal';
 import { LabelPreviewModal } from './LabelPreviewModal';
+import { BatchLabelPrintModal } from './BatchLabelPrintModal';
 import { ProductionTimeline } from '../common/ProductionTimeline';
 import { 
   PRODUCTION_STAGES, 
@@ -98,6 +100,7 @@ export const FulfillmentCenter = ({ onClose }) => {
   const [productionOrder, setProductionOrder] = useState(null);
   const [fiscalOrderToResolve, setFiscalOrderToResolve] = useState(null);
   const [labelPreviewOrder, setLabelPreviewOrder] = useState(null);
+  const [isBatchPrintOpen, setIsBatchPrintOpen] = useState(false);
 
   // Scanner Profissional: Modo Rápido, Áudio e Auto-focus
   const [fastDispatchMode, setFastDispatchMode] = useState(false);
@@ -183,7 +186,15 @@ export const FulfillmentCenter = ({ onClose }) => {
           </h2>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            onClick={() => setIsBatchPrintOpen(true)}
+            className="btn-gold text-xs py-2 px-3.5 flex items-center gap-1.5 font-bold shadow-md hover:scale-105 transition-transform"
+            title="Abrir gerador contínuo de etiquetas 10x15cm para impressora térmica Zebra/Elgin"
+          >
+            <Printer size={15} /> 🖨️ Imprimir Etiquetas em Lote
+          </button>
+
           <div className="relative">
             <Search size={16} className="absolute left-3 top-3 text-[var(--text-muted)]" />
             <input
@@ -501,15 +512,24 @@ export const FulfillmentCenter = ({ onClose }) => {
                         else if (norm === 'enviado') evt = NOTIFICATION_EVENTS.ORDER_SHIPPED;
                         else if (norm === 'embalagem_etiquetagem' || norm === 'conferencia_qualidade') evt = NOTIFICATION_EVENTS.ORDER_READY;
 
-                        const phone = order.customerData?.phone || order.phone || order.resellerPhone;
+                        const phone = getResellerPhoneFallback(order);
                         const msg = generateWhatsAppMessage(order, evt);
                         openWhatsAppNotification(phone, msg);
                         showNotification(`WhatsApp gerado para o pedido #${order.id}!`, 'success');
                       }}
-                      className="btn-secondary text-xs font-bold py-2 px-3 border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 flex items-center gap-1.5 shadow-sm"
-                      title="Enviar notificação personalizada do pedido no WhatsApp do revendedor"
+                      className={`btn-secondary text-xs font-bold py-2 px-3 flex items-center gap-1.5 shadow-sm transition-all ${
+                        normalizeProductionStatus(order.status) === 'enviado'
+                          ? 'border-2 border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/25 font-black ring-1 ring-emerald-500/40'
+                          : 'border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                      }`}
+                      title={
+                        normalizeProductionStatus(order.status) === 'enviado'
+                          ? "📲 Enviar Código de Rastreamento no WhatsApp do Revendedor"
+                          : "Enviar notificação personalizada do pedido no WhatsApp do revendedor"
+                      }
                     >
-                      <MessageSquare size={14} className="text-emerald-500" /> WhatsApp
+                      <MessageSquare size={14} className="text-emerald-500" />
+                      {normalizeProductionStatus(order.status) === 'enviado' ? '📲 Enviar Rastreio' : 'WhatsApp'}
                     </button>
 
                     <button
@@ -582,7 +602,14 @@ export const FulfillmentCenter = ({ onClose }) => {
                                 if (nextStage.id === 'enviado' && order.fiscalData && !order.fiscalData.isFiscalComplete) {
                                   setFiscalOrderToResolve(order);
                                 } else {
+                                  const isDispatching = nextStage.id === 'enviado';
                                   advanceProductionStage(order.id);
+                                  if (isDispatching) {
+                                    const phone = getResellerPhoneFallback(order);
+                                    const msg = generateWhatsAppMessage(order, NOTIFICATION_EVENTS.ORDER_SHIPPED);
+                                    openWhatsAppNotification(phone, msg);
+                                    showNotification(`🚚 Pedido #${order.id} despachado! WhatsApp de rastreio aberto.`, 'success');
+                                  }
                                 }
                               }}
                               className={`text-xs font-black py-2 px-3.5 rounded-xl flex items-center gap-1.5 transition-all shadow-md ${
@@ -653,6 +680,12 @@ export const FulfillmentCenter = ({ onClose }) => {
           onClose={() => setLabelPreviewOrder(null)}
         />
       )}
+
+      {/* Batch Thermal Label Printing Modal (10x15cm) */}
+      <BatchLabelPrintModal
+        isOpen={isBatchPrintOpen}
+        onClose={() => setIsBatchPrintOpen(false)}
+      />
     </div>
   );
 };
