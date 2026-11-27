@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from '../../context/StoreContext';
-import { PlusCircle, Ruler, Tag, Image as ImageIcon, Sparkles, FileEdit } from 'lucide-react';
+import { PlusCircle, Ruler, Tag, Image as ImageIcon, Sparkles, FileEdit, Wand2 } from 'lucide-react';
 import { convertMarketplaceImageToHdShopee } from '../../utils/imageUrlCleaner';
+import { cleanProductTitle } from '../../utils/productTitleOptimizer';
 import { ImageUploadDropzone } from '../common/ImageUploadDropzone';
 
 export const NewProductModal = ({ isOpen, onClose }) => {
@@ -105,7 +106,22 @@ export const NewProductModal = ({ isOpen, onClose }) => {
             {/* Left Column */}
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-[var(--text-muted)] uppercase mb-1">Título do Produto</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-[var(--text-muted)] uppercase">Título do Produto</label>
+                  {title && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleaned = cleanProductTitle(title, category);
+                        if (cleaned) setTitle(cleaned);
+                      }}
+                      className="text-[10px] text-purple-400 font-bold hover:underline flex items-center gap-1 transition"
+                      title="Otimizar título com IA"
+                    >
+                      <Wand2 size={11} /> 🪄 Otimizar Título
+                    </button>
+                  )}
+                </div>
                 <input
                   type="text"
                   required

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useStore } from '../../context/StoreContext';
 import { 
   Edit2, Tag, Image as ImageIcon, Save, Trash2, Sparkles, Eye, X, 
-  Layers, Package, FileText, Plus, Check, AlertCircle, RefreshCw, Star, FileEdit, Play, Loader2, CheckCircle2, ShieldAlert, Diamond
+  Layers, Package, FileText, Plus, Check, AlertCircle, RefreshCw, Star, FileEdit, Play, Loader2, CheckCircle2, ShieldAlert, Diamond, Wand2
 } from 'lucide-react';
 import { 
   generateProductDescriptionAndNcm, 
@@ -13,6 +13,7 @@ import {
 } from '../../lib/smdAssistIa';
 import { normalizeCategoryName } from '../../lib/categoryTranslations';
 import { convertMarketplaceImageToHdShopee } from '../../utils/imageUrlCleaner';
+import { cleanProductTitle } from '../../utils/productTitleOptimizer';
 import { ImageUploadDropzone } from '../common/ImageUploadDropzone';
 
 export const EditProductModal = ({ product, onClose }) => {
@@ -654,7 +655,25 @@ export const EditProductModal = ({ product, onClose }) => {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-xs font-bold text-[var(--text-muted)] uppercase mb-1">Título do Produto</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-bold text-[var(--text-muted)] uppercase">Título do Produto</label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cleaned = cleanProductTitle(title, category);
+                          if (cleaned && cleaned !== title) {
+                            setTitle(cleaned);
+                            showNotification('🪄 Título otimizado com sucesso!');
+                          } else {
+                            showNotification('O título já está no padrão ideal!');
+                          }
+                        }}
+                        className="text-[10px] text-purple-400 font-bold hover:underline flex items-center gap-1 transition"
+                        title="Limpar sufixos de plataformas externas (- Etsy Brasil), tags repetidas e formatar com IA"
+                      >
+                        <Wand2 size={11} /> 🪄 Otimizar Título com IA
+                      </button>
+                    </div>
                     <input
                       type="text"
                       required

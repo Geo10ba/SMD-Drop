@@ -46,6 +46,7 @@ import { EditProductModal } from './EditProductModal';
 import { ApproveRejectProductModal } from './ApproveRejectProductModal';
 import { FactoryCostsModal, FactoryCostsContent } from './FactoryCostsModal';
 import { MagicImportModal } from '../reseller/MagicImportModal';
+import { BatchTitleOptimizerModal } from './BatchTitleOptimizerModal';
 import { Wand2, Clock, CheckCircle, XCircle as XCircleIcon, Send } from 'lucide-react';
 import { parseShopeeFiles } from '../../lib/shopeeImporter';
 import { OrderDetailsModal } from './OrderDetailsModal';
@@ -106,6 +107,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
   const [selectedOrderDetails, setSelectedOrderDetails] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [isSendingBriefing, setIsSendingBriefing] = useState(false);
+  const [isBatchTitleOptimizerOpen, setIsBatchTitleOptimizerOpen] = useState(false);
 
   const handleSendTelegramBriefing = async () => {
     setIsSendingBriefing(true);
@@ -569,6 +571,14 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
               title="Disparar Resumo Operacional Matinal da Fábrica direto para o Telegram (@smddropbot)"
             >
               <Send size={15} className={`text-sky-300 ${isSendingBriefing ? 'animate-spin' : ''}`} /> ☕ Resumo Matinal Telegram
+            </button>
+
+            <button
+              onClick={() => setIsBatchTitleOptimizerOpen(true)}
+              className="bg-gradient-to-r from-purple-600/30 via-indigo-600/30 to-purple-600/30 hover:from-purple-600/50 hover:to-indigo-600/50 text-purple-200 border border-purple-400/50 py-2.5 px-3.5 rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition-all active:scale-95 ring-1 ring-purple-500/20"
+              title="Identificar e corrigir em massa títulos irregulares (- Etsy Brasil, repetições de tags, etc.) com IA"
+            >
+              <Wand2 size={15} className="text-purple-300" /> 🪄 Corrigir Títulos com IA
             </button>
 
             <button
@@ -2413,6 +2423,12 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
           onClose={() => setIsInterModalOpen(false)}
         />
       )}
+
+      {/* Batch Title Optimizer AI Modal */}
+      <BatchTitleOptimizerModal
+        isOpen={isBatchTitleOptimizerOpen}
+        onClose={() => setIsBatchTitleOptimizerOpen(false)}
+      />
     </div>
   );
 };

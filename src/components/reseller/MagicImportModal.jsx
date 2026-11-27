@@ -5,6 +5,7 @@ import { Wand2, Copy, Check, Sparkles, FileText, Video, MessageSquare, Loader2, 
 import { ImageLightboxModal } from '../common/ImageLightboxModal';
 import { generateProductDescriptionAndNcm } from '../../lib/smdAssistIa';
 import { convertMarketplaceImageToHdShopee } from '../../utils/imageUrlCleaner';
+import { cleanProductTitle } from '../../utils/productTitleOptimizer';
 import { ImageUploadDropzone } from '../common/ImageUploadDropzone';
 
 export const MagicImportModal = ({ isOpen, onClose, initialData }) => {
@@ -85,7 +86,7 @@ export const MagicImportModal = ({ isOpen, onClose, initialData }) => {
       : (initialData?.image ? [initialData.image] : []);
 
     const raw = {
-      title: initialData?.title || '',
+      title: cleanProductTitle(initialData?.title || ''),
       description: initialData?.description || '',
       image: initImgs[0] || initialData?.image || '',
       images: initImgs,
@@ -119,7 +120,7 @@ export const MagicImportModal = ({ isOpen, onClose, initialData }) => {
 
         const raw = {
           ...prev,
-          title: initialData.title || prev.title,
+          title: cleanProductTitle(initialData.title || prev.title),
           description: initialData.description || prev.description,
           image: incomingImgs[0] || initialData.image || prev.image,
           images: incomingImgs,
