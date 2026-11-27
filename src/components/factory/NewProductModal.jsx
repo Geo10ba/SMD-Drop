@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useStore } from '../../context/StoreContext';
 import { PlusCircle, Ruler, Tag, Image as ImageIcon, Sparkles, FileEdit } from 'lucide-react';
 import { convertMarketplaceImageToHdShopee } from '../../utils/imageUrlCleaner';
+import { ImageUploadDropzone } from '../common/ImageUploadDropzone';
 
 export const NewProductModal = ({ isOpen, onClose }) => {
   const { addProduct, categories, addCategory } = useStore();
@@ -24,7 +25,8 @@ export const NewProductModal = ({ isOpen, onClose }) => {
   const [suggestedPricePerM2, setSuggestedPricePerM2] = useState(400);
 
   const [description, setDescription] = useState('');
-  const [image, setImage] = useState('https://images.unsplash.com/photo-1542744094-3a31b272c490?auto=format&fit=crop&w=800&q=80');
+  const [image, setImage] = useState('');
+  const [images, setImages] = useState([]);
 
   useEffect(() => {
     if (isOpen) {
@@ -44,7 +46,9 @@ export const NewProductModal = ({ isOpen, onClose }) => {
     if (!title) return;
 
     const isDraft = statusOverride === 'draft';
-    const cleanImg = convertMarketplaceImageToHdShopee(image || "https://images.unsplash.com/photo-1542744094-3a31b272c490?auto=format&fit=crop&w=800&q=80");
+    const primarySelected = image || images[0] || "https://images.unsplash.com/photo-1542744094-3a31b272c490?auto=format&fit=crop&w=800&q=80";
+    const cleanImg = convertMarketplaceImageToHdShopee(primarySelected);
+    const allCleanImgs = (images.length > 0 ? images : [cleanImg]).map(convertMarketplaceImageToHdShopee);
 
     addProduct({
       title,
@@ -62,7 +66,7 @@ export const NewProductModal = ({ isOpen, onClose }) => {
       leadTimeDays: pricingType === 'custom_m2' ? 3 : 1,
       description: description || "Produto fabricado com acabamento de alta qualidade.",
       image: cleanImg,
-      images: [cleanImg],
+      images: allCleanImgs,
       status: isDraft ? 'draft' : 'approved',
       inStock: !isDraft,
       ncm: "3926.90.90",
@@ -255,25 +259,21 @@ export const NewProductModal = ({ isOpen, onClose }) => {
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-bold text-[var(--text-muted)] uppercase mb-1">URL da Foto em HD</label>
-                <input
-                  type="text"
-                  value={image}
-                  onChange={(e) => setImage(e.target.value)}
-                  className="input-field font-mono text-xs"
+              <div className="pt-1">
+                <ImageUploadDropzone
+                  images={images}
+                  onImagesChange={(newImgs) => {
+                    setImages(newImgs);
+                    if (!newImgs.includes(image)) {
+                      setImage(newImgs[0] || '');
+                    }
+                  }}
+                  primaryImage={image}
+                  onPrimaryImageChange={setImage}
+                  maxImages={6}
+                  label="Fotos em Alta Definição (Upload Direto no Storage)"
                 />
               </div>
-
-              {image && (
-                <div className="flex items-center gap-3 p-2 bg-[var(--bg-surface-hover)] rounded-xl border border-[var(--border-color)]">
-                  <img src={image} alt="Preview" className="w-12 h-12 rounded-lg object-cover border border-[var(--border-color)]" />
-                  <div className="text-[11px]">
-                    <span className="font-bold text-[var(--text-main)] block">Pré-Visualização da Foto HD</span>
-                    <span className="text-[var(--text-muted)]">Pronta para exibição no catálogo da loja.</span>
-                  </div>
-                </div>
-              )}
             </div>
           </div>
 

@@ -13,6 +13,7 @@ import {
 } from '../../lib/smdAssistIa';
 import { normalizeCategoryName } from '../../lib/categoryTranslations';
 import { convertMarketplaceImageToHdShopee } from '../../utils/imageUrlCleaner';
+import { ImageUploadDropzone } from '../common/ImageUploadDropzone';
 
 export const EditProductModal = ({ product, onClose }) => {
   const { updateProduct, deleteProduct, categories, addCategory, showNotification, companySettings, materials } = useStore();
@@ -1684,22 +1685,16 @@ export const EditProductModal = ({ product, onClose }) => {
                 )}
               </div>
 
-              {/* Add New Image Form */}
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="Cole a URL de uma foto HD (https://...)..."
-                  value={newImageUrl}
-                  onChange={(e) => setNewImageUrl(e.target.value)}
-                  className="input-field text-xs font-mono"
+              {/* Upload Dropzone via Supabase Storage */}
+              <div className="pt-1">
+                <ImageUploadDropzone
+                  images={images}
+                  onImagesChange={setImages}
+                  primaryImage={image}
+                  onPrimaryImageChange={setImage}
+                  maxImages={12}
+                  label="Adicionar Fotos em Alta Resolução (Upload Direto no Storage)"
                 />
-                <button
-                  type="button"
-                  onClick={handleAddImage}
-                  className="btn-gold py-2 px-4 text-xs font-bold shrink-0 flex items-center gap-1"
-                >
-                  <Plus size={15} /> Adicionar Foto
-                </button>
               </div>
 
               {/* Image Grid */}

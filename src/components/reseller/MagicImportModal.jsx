@@ -5,6 +5,7 @@ import { Wand2, Copy, Check, Sparkles, FileText, Video, MessageSquare, Loader2, 
 import { ImageLightboxModal } from '../common/ImageLightboxModal';
 import { generateProductDescriptionAndNcm } from '../../lib/smdAssistIa';
 import { convertMarketplaceImageToHdShopee } from '../../utils/imageUrlCleaner';
+import { ImageUploadDropzone } from '../common/ImageUploadDropzone';
 
 export const MagicImportModal = ({ isOpen, onClose, initialData }) => {
   const { currentUser, viewMode, addProduct, suggestProductByReseller, categories, addCategory, showNotification } = useStore();
@@ -612,27 +613,32 @@ export const MagicImportModal = ({ isOpen, onClose, initialData }) => {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold text-[var(--text-muted)] uppercase mb-1">URL da Imagem HD</label>
-                <input
-                  type="text"
-                  value={form.image}
-                  onChange={(e) => setForm({ ...form, image: e.target.value })}
-                  className="input-field font-mono"
-                />
-              </div>
+            <div className="space-y-3">
+              <ImageUploadDropzone
+                images={form.images && form.images.length > 0 ? form.images : (form.image ? [form.image] : [])}
+                onImagesChange={(newImgs) => {
+                  setForm(prev => ({
+                    ...prev,
+                    images: newImgs,
+                    image: prev.image && newImgs.includes(prev.image) ? prev.image : (newImgs[0] || '')
+                  }));
+                }}
+                primaryImage={form.image}
+                onPrimaryImageChange={(url) => setForm(prev => ({ ...prev, image: url }))}
+                maxImages={8}
+                label="Fotos em Alta Definição (Upload Direto no Storage)"
+              />
 
               <div>
-                <label className="block font-bold text-[var(--text-muted)] uppercase mb-1 flex items-center gap-1">
-                  <Video size={13} className="text-purple-500" /> URL do Vídeo (MP4 / YouTube)
+                <label className="block font-bold text-[var(--text-muted)] text-xs uppercase mb-1 flex items-center gap-1">
+                  <Video size={13} className="text-purple-500" /> URL do Vídeo Demonstrativo (MP4 / YouTube / TikTok)
                 </label>
                 <input
                   type="text"
                   value={form.video}
                   onChange={(e) => setForm({ ...form, video: e.target.value })}
                   placeholder="https://..."
-                  className="input-field font-mono"
+                  className="input-field font-mono text-xs"
                 />
               </div>
             </div>
