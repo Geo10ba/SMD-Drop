@@ -197,6 +197,7 @@ export function generateFactoryBriefingText(metrics, ownerName = 'Geovan') {
     `• Faturamento de Atacado em Esteira: R$ ${pipelineWholesaleTotal.toFixed(2)}\n` +
     `• Catálogo Oficial: ${productsCount} produtos cadastrados.\n` +
     alertText + '\n\n' +
-    `O que você deseja comandar agora?`
+    `O que você deseja comandar agora?\n\n` +
+    `[[ACTION:SEND_TELEGRAM_BRIEFING:Disparar Resumo no Telegram]]`
   );
 }

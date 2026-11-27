@@ -46,12 +46,14 @@ import { EditProductModal } from './EditProductModal';
 import { ApproveRejectProductModal } from './ApproveRejectProductModal';
 import { FactoryCostsModal, FactoryCostsContent } from './FactoryCostsModal';
 import { MagicImportModal } from '../reseller/MagicImportModal';
-import { Wand2, Clock, CheckCircle, XCircle as XCircleIcon } from 'lucide-react';
+import { Wand2, Clock, CheckCircle, XCircle as XCircleIcon, Send } from 'lucide-react';
 import { parseShopeeFiles } from '../../lib/shopeeImporter';
 import { OrderDetailsModal } from './OrderDetailsModal';
 import { BancoInterSettingsModal } from './BancoInterSettingsModal';
 import { getMelhorEnvioConfig, saveMelhorEnvioConfig, testMelhorEnvioToken } from '../../lib/melhorenvio';
 import { getMercadoPagoConfig, saveMercadoPagoConfig, testMercadoPagoToken } from '../../lib/mercadopago';
+import { sendFactoryDailyBriefingToTelegram } from '../../services/telegramNotification';
+import { buildFactoryBriefingMetrics } from '../../utils/lumenActions';
 
 export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTab: externalTab, onTabChange }) => {
   const { 
@@ -103,6 +105,28 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
   const [evaluatingPendingProduct, setEvaluatingPendingProduct] = useState(null);
   const [selectedOrderDetails, setSelectedOrderDetails] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [isSendingBriefing, setIsSendingBriefing] = useState(false);
+
+  const handleSendTelegramBriefing = async () => {
+    setIsSendingBriefing(true);
+    showNotification('⏳ Compilando métricas e enviando ao Telegram da fábrica...', 'gold');
+    try {
+      const metrics = buildFactoryBriefingMetrics({ orders, materials, products });
+      const ok = await sendFactoryDailyBriefingToTelegram({
+        ownerName: 'Geovan Calado',
+        ...metrics
+      });
+      if (ok) {
+        showNotification('☕ Resumo Matinal enviado com sucesso ao Telegram (@smddropbot)!', 'success');
+      } else {
+        showNotification('⚠️ Não foi possível entregar ao Telegram. Verifique conexão.', 'error');
+      }
+    } catch (e) {
+      showNotification('Erro ao disparar briefing ao Telegram.', 'error');
+    } finally {
+      setIsSendingBriefing(false);
+    }
+  };
 
   // Backup & Restore State
   const backupInputRef = useRef(null);
@@ -536,6 +560,15 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
               className="bg-slate-800/90 hover:bg-slate-700/90 text-white border border-slate-700 py-2.5 px-3.5 rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition-all"
             >
               <Truck size={16} className="text-amber-400" /> Central de Expedição ({pendingOrders.length})
+            </button>
+
+            <button
+              onClick={handleSendTelegramBriefing}
+              disabled={isSendingBriefing}
+              className="bg-gradient-to-r from-sky-600/30 to-indigo-600/30 hover:from-sky-600/50 hover:to-indigo-600/50 text-sky-200 border border-sky-400/40 py-2.5 px-3.5 rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition-all disabled:opacity-50 active:scale-95"
+              title="Disparar Resumo Operacional Matinal da Fábrica direto para o Telegram (@smddropbot)"
+            >
+              <Send size={15} className={`text-sky-300 ${isSendingBriefing ? 'animate-spin' : ''}`} /> ☕ Resumo Matinal Telegram
             </button>
 
             <button

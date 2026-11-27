@@ -149,6 +149,48 @@ export async function notifyWalletRechargeToTelegram({ resellerName, resellerEma
 }
 
 /**
+ * Envia o Briefing Matinal Operacional da Fábrica direto para o bot do Telegram (@smddropbot)
+ */
+export async function sendFactoryDailyBriefingToTelegram(metrics = {}) {
+  try {
+    const payload = {
+      type: 'daily_briefing',
+      ownerName: metrics.ownerName || 'Geovan Calado',
+      activeCount: metrics.activeCount || 0,
+      pendingCount: metrics.pendingCount || 0,
+      productionCount: metrics.productionCount || 0,
+      shippedCount: metrics.shippedCount || 0,
+      deliveredCount: metrics.deliveredCount || 0,
+      pipelineWholesaleTotal: metrics.pipelineWholesaleTotal || 0,
+      stalledOrdersCount: metrics.stalledOrdersCount || 0,
+      lowStockMaterialsCount: metrics.lowStockMaterialsCount || 0,
+      productsCount: metrics.productsCount || 0
+    };
+
+    const endpoint = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'))
+      ? 'https://smd-drop.vercel.app/api/telegram/notify'
+      : '/api/telegram/notify';
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json().catch(() => null);
+    if (!res.ok || (data && !data.success)) {
+      console.warn('[Telegram Briefing Warning]: Falha na resposta da API', res.status, data);
+      return false;
+    }
+    console.log('[Telegram Briefing Success]: Briefing matinal entregue ao Telegram!', data);
+    return true;
+  } catch (err) {
+    console.warn('[Telegram Briefing Exception]:', err.message);
+    return false;
+  }
+}
+
+/**
  * Gera texto formatado para envio direto ou compartilhamento via Telegram
  */
 export function generateTelegramMessage(order, eventType = 'order_created') {

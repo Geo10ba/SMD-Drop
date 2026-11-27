@@ -64,7 +64,47 @@ export default async function handler(req, res) {
 
     const nowStr = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 
-    if (type === 'wallet_recharge') {
+    if (type === 'daily_briefing') {
+      const {
+        ownerName = 'Geovan',
+        activeCount = 0,
+        pendingCount = 0,
+        productionCount = 0,
+        shippedCount = 0,
+        deliveredCount = 0,
+        pipelineWholesaleTotal = 0,
+        stalledOrdersCount = 0,
+        lowStockMaterialsCount = 0,
+        productsCount = 0
+      } = payload;
+
+      let alertsHtml = '';
+      if (Number(stalledOrdersCount) > 0) {
+        alertsHtml += `\n⚠️ <b>GARGALOS:</b> ${stalledOrdersCount} pedido(s) em esteira há mais de 48h sem despacho. Priorizar para manter métricas altas!`;
+      }
+      if (Number(lowStockMaterialsCount) > 0) {
+        alertsHtml += `\n📦 <b>ESTOQUE:</b> ${lowStockMaterialsCount} material(is) em nível crítico no sistema.`;
+      }
+
+      messageHtml = `
+☕ <b>BRIEFING MATINAL DA FÁBRICA SMD DROP</b> ☕
+
+👤 <b>Destinatário:</b> ${escapeHtml(ownerName)} (Administrador Fabril)
+🕒 <b>Horário:</b> ${nowStr}
+
+📊 <b>SITUAÇÃO DA ESTEIRA DE PRODUÇÃO:</b>
+• 📦 <b>Pedidos Ativos:</b> <b>${activeCount}</b>
+• ⏳ <b>Aguardando Início/Etiqueta:</b> <b>${pendingCount}</b>
+• ⚡ <b>Em Produção (Laser/Montagem):</b> <b>${productionCount}</b>
+• 🚚 <b>Despachados / Em Trânsito:</b> <b>${shippedCount}</b>
+• ✅ <b>Concluídos / Entregues:</b> <b>${deliveredCount}</b>
+• 💰 <b>Faturamento em Esteira:</b> <b>${formatCurrency(pipelineWholesaleTotal)}</b>
+• 🏷️ <b>Catálogo Ativo:</b> <b>${productsCount}</b> produtos cadastrados
+${alertsHtml}
+
+✨ <i>Mensagem gerada pelo Copiloto Inteligente Lumen para a gestão do dia!</i> 🚀
+      `.trim();
+    } else if (type === 'wallet_recharge') {
       const { resellerName, resellerEmail, amount, method, paymentId } = payload;
       messageHtml = `
 💳 <b>NOVA RECARGA DE CARTEIRA</b> 💳

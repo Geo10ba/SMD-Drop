@@ -3,13 +3,16 @@ import {
   X, Send, Bot, User, Sparkles, Trophy, Search,
   Focus, ChevronUp, ChevronDown, Trash2, Copy, BookOpen, Check,
   Mic, MicOff, Volume2, VolumeX, ShoppingCart, CheckCircle2, ArrowRight,
-  SendHorizontal, Coffee, AlertTriangle
+  SendHorizontal, Coffee, AlertTriangle, MessageSquare
 } from "lucide-react";
 import { parseLumenActions, buildFactoryBriefingMetrics, generateFactoryBriefingText } from "../../utils/lumenActions";
 import { LumenMascot } from "./SmdFlowMascot";
 import { SmdFlowCelebration } from "./SmdFlowCelebration";
 import { SmdFlowQuests } from "./SmdFlowQuests";
 import { SmdFlowTutorials } from "./SmdFlowTutorials";
+import { LumenWhatsappSimulator } from "./LumenWhatsappSimulator";
+import { LumenSeoAuditor } from "./LumenSeoAuditor";
+import { sendFactoryDailyBriefingToTelegram } from "../../services/telegramNotification";
 import { askLumenAssistant } from "../../lib/smdAssistIa";
 import { useStore } from "../../context/StoreContext";
 
@@ -277,6 +280,23 @@ export function SmdAssistantChat() {
       const briefing = generateFactoryBriefingText(metrics, currentUser?.name || 'Geovan');
       setMessages((prev) => [...prev, { role: 'assistant', content: briefing }]);
       playChime('action');
+    } else if (action.type === 'SEND_TELEGRAM_BRIEFING') {
+      const metrics = buildFactoryBriefingMetrics({ orders, materials, products });
+      sendFactoryDailyBriefingToTelegram({
+        ownerName: currentUser?.name || 'Geovan Calado',
+        ...metrics
+      }).then((ok) => {
+        if (ok) {
+          playChime('action');
+          if (showNotification) showNotification('📲 Resumo Matinal enviado com sucesso ao Telegram (@smddropbot)!', 'success');
+        } else {
+          if (showNotification) showNotification('⚠️ Falha ao entregar ao Telegram. Verifique as credenciais.', 'error');
+        }
+      });
+    } else if (action.type === 'OPEN_ZAP_SIMULATOR') {
+      setActivePersona('zap');
+    } else if (action.type === 'OPEN_SEO_AUDITOR') {
+      setActivePersona('seo');
     } else if (action.type === 'SHARE_TELEGRAM' || action.type === 'TELEGRAM_NOTIFY') {
       const text = action.params.join(':') || 'Atualização da Fábrica SMD Drop';
       const shareUrl = `https://t.me/share/url?url=https://drop-seven-rust.vercel.app&text=${encodeURIComponent('⚡ Alerta SMD Drop:\n' + text)}`;
@@ -726,6 +746,24 @@ export function SmdAssistantChat() {
 
               <div className="flex items-center gap-1">
                 <button
+                  onClick={() => setActivePersona("zap")}
+                  title="Simulador de WhatsApp (Quebra de Objeções)"
+                  className={`size-7 rounded-lg hover:bg-white/10 flex items-center justify-center transition ${
+                    activePersona === "zap" ? "bg-emerald-600/40 text-emerald-300 ring-1 ring-emerald-400" : "text-emerald-300"
+                  }`}
+                >
+                  <MessageSquare className="size-4" />
+                </button>
+                <button
+                  onClick={() => setActivePersona("seo")}
+                  title="Auditor de Anúncio SEO (0 a 100)"
+                  className={`size-7 rounded-lg hover:bg-white/10 flex items-center justify-center transition ${
+                    activePersona === "seo" ? "bg-purple-600/40 text-purple-200 ring-1 ring-purple-400" : "text-purple-200"
+                  }`}
+                >
+                  <Search className="size-4" />
+                </button>
+                <button
                   onClick={() => setShowTutorials((p) => !p)}
                   title="Guias Práticos Lumen"
                   className={`size-7 rounded-lg hover:bg-white/10 flex items-center justify-center transition ${
@@ -768,15 +806,20 @@ export function SmdAssistantChat() {
             <div className="bg-slate-950/90 border-b border-purple-500/20 px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto scrollbar-none text-[11px] shrink-0">
               {[
                 { id: "geral", label: "Mentor", icon: "🚀" },
+                { id: "zap", label: "Zap Objeções", icon: "💬" },
+                { id: "seo", label: "Auditor SEO", icon: "🔍" },
                 { id: "lucro", label: "Lucro Real", icon: "💰" },
-                { id: "objecoes", label: "Objeções", icon: "🎯" },
-                { id: "copy", label: "Copy & SEO", icon: "✨" },
+                { id: "copy", label: "Copy Anúncio", icon: "✨" },
                 { id: "tecnico", label: "Técnico Fabril", icon: "🏭" },
               ].map((p) => (
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => setActivePersona(p.id)}
+                  onClick={() => {
+                    setActivePersona(p.id);
+                    setShowTutorials(false);
+                    setShowQuests(false);
+                  }}
                   className={`px-2.5 py-1 rounded-lg shrink-0 font-bold transition flex items-center gap-1 ${
                     activePersona === p.id
                       ? "bg-purple-600 text-white shadow-sm ring-1 ring-purple-400"
@@ -790,59 +833,103 @@ export function SmdAssistantChat() {
             </div>
 
             {/* Content Body */}
-            {showTutorials ? (
+            {activePersona === "zap" ? (
+              <div className="flex-1 overflow-hidden p-2 bg-slate-950/40">
+                <LumenWhatsappSimulator
+                  onClose={() => setActivePersona("geral")}
+                  onSendToChat={(txt) => {
+                    setActivePersona("geral");
+                    handleSend(txt);
+                  }}
+                />
+              </div>
+            ) : activePersona === "seo" ? (
+              <div className="flex-1 overflow-hidden p-2 bg-slate-950/40">
+                <LumenSeoAuditor
+                  onClose={() => setActivePersona("geral")}
+                  onSendToChat={(txt) => {
+                    setActivePersona("geral");
+                    handleSend(txt);
+                  }}
+                />
+              </div>
+            ) : showTutorials ? (
               <div className="flex-1 overflow-y-auto p-3.5 bg-slate-950/40">
                 <SmdFlowTutorials onClose={() => setShowTutorials(false)} />
               </div>
             ) : (
               <>
                 <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-950/50">
-                  {messages.map((m, idx) => (
-                    <div key={idx} className={`flex gap-2.5 ${m.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
-                      <div
-                        className={`size-7 rounded-lg flex items-center justify-center shrink-0 border ${
-                          m.role === "user"
-                            ? "bg-purple-600 border-purple-500 text-white"
-                            : "bg-slate-800 border-purple-500/30 text-purple-300"
-                        }`}
-                      >
-                        {m.role === "user" ? <User className="size-3.5" /> : <Bot className="size-3.5" />}
-                      </div>
-                      <div className="flex flex-col gap-1 max-w-[78%]">
+                  {messages.map((m, idx) => {
+                    const parsed = m.role === "assistant" ? parseLumenActions(m.content) : { cleanText: m.content, actions: [] };
+                    return (
+                      <div key={idx} className={`flex gap-2.5 ${m.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
                         <div
-                          className={`p-2.5 rounded-xl text-xs leading-relaxed whitespace-pre-wrap shadow-sm ${
+                          className={`size-7 rounded-lg flex items-center justify-center shrink-0 border ${
                             m.role === "user"
-                              ? "bg-purple-600 text-white rounded-tr-none font-medium"
-                              : "bg-slate-800/90 border border-slate-700/80 text-slate-100 rounded-tl-none"
+                              ? "bg-purple-600 border-purple-500 text-white"
+                              : "bg-slate-800 border-purple-500/30 text-purple-300"
                           }`}
                         >
-                          {m.content}
+                          {m.role === "user" ? <User className="size-3.5" /> : <Bot className="size-3.5" />}
                         </div>
-                        {m.role === "assistant" && (
-                          <button
-                            onClick={() => {
-                              navigator.clipboard.writeText(m.content);
-                              setCopiedMsgIndex(idx);
-                              setTimeout(() => setCopiedMsgIndex(null), 2000);
-                            }}
-                            className="self-start text-[10px] text-slate-400 hover:text-amber-300 flex items-center gap-1 ml-1 transition"
+                        <div className="flex flex-col gap-1 max-w-[82%]">
+                          <div
+                            className={`p-2.5 rounded-xl text-xs leading-relaxed whitespace-pre-wrap shadow-sm ${
+                              m.role === "user"
+                                ? "bg-purple-600 text-white rounded-tr-none font-medium"
+                                : "bg-slate-800/90 border border-slate-700/80 text-slate-100 rounded-tl-none"
+                            }`}
                           >
-                            {copiedMsgIndex === idx ? (
-                              <>
-                                <Check className="size-3 text-emerald-400" />
-                                <span className="text-emerald-400 font-bold">Copiado!</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="size-3" />
-                                <span>Copiar</span>
-                              </>
-                            )}
-                          </button>
-                        )}
+                            {parsed.cleanText}
+                          </div>
+
+                          {/* Action Buttons dentro da mensagem */}
+                          {parsed.actions.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mt-1">
+                              {parsed.actions.map((act, actIdx) => (
+                                <button
+                                  key={actIdx}
+                                  onClick={() => handleExecuteAction(act)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-[11px] shadow-sm flex items-center gap-1.5 transition active:scale-95 border border-purple-400/40"
+                                >
+                                  {act.type === 'ADD_TO_CART' && <ShoppingCart className="size-3.5 text-amber-300" />}
+                                  {act.type === 'SEND_TELEGRAM_BRIEFING' && <Send className="size-3.5 text-sky-300" />}
+                                  {act.type === 'UPDATE_ORDER_STATUS' && <CheckCircle2 className="size-3.5 text-emerald-300" />}
+                                  {act.type === 'FACTORY_BRIEFING' && <Coffee className="size-3.5 text-amber-300" />}
+                                  {act.type === 'GENERATE_COPY' && <Sparkles className="size-3.5 text-amber-300" />}
+                                  <span>{act.params[act.params.length - 1] || 'Executar Ação'}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {m.role === "assistant" && (
+                            <button
+                              onClick={() => {
+                                navigator.clipboard.writeText(parsed.cleanText);
+                                setCopiedMsgIndex(idx);
+                                setTimeout(() => setCopiedMsgIndex(null), 2000);
+                              }}
+                              className="self-start text-[10px] text-slate-400 hover:text-amber-300 flex items-center gap-1 ml-1 transition"
+                            >
+                              {copiedMsgIndex === idx ? (
+                                <>
+                                  <Check className="size-3 text-emerald-400" />
+                                  <span className="text-emerald-400 font-bold">Copiado!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="size-3" />
+                                  <span>Copiar</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
 
                   {loading && (
                     <div className="flex gap-2.5 flex-row items-center text-xs text-slate-400">
