@@ -8,10 +8,10 @@ export function LumenWhatsappSimulator({ onClose, onSendToChat }) {
   const [selectedObjectionId, setSelectedObjectionId] = useState('preco');
   const [customInput, setCustomInput] = useState('');
   const [clientName, setClientName] = useState('');
-  const [selectedProduct, setSelectedProduct] = useState(products?.[0]?.title || 'Luminária Acrílico 3D');
+  const [selectedProduct, setSelectedProduct] = useState('');
   const [copiedIndex, setCopiedIndex] = useState(null);
 
-  // Gera as respostas
+  // Gera as respostas em tempo real
   const scriptsData = generateObjectionScripts({
     objectionId: selectedObjectionId,
     customText: customInput,
@@ -32,7 +32,8 @@ export function LumenWhatsappSimulator({ onClose, onSendToChat }) {
     e.preventDefault();
     if (!customInput.trim()) return;
     if (onSendToChat) {
-      onSendToChat(`O cliente me mandou essa mensagem no WhatsApp: "${customInput}". Como devo responder para quebrar essa objeção e fechar a venda do produto "${selectedProduct}"?`);
+      const prodHint = selectedProduct ? ` em relação ao produto "${selectedProduct}"` : '';
+      onSendToChat(`O cliente me enviou esta mensagem no WhatsApp: "${customInput}"${prodHint}. Como devo responder a ele de forma acolhedora, empática e resolutiva no WhatsApp?`);
     }
   };
 
@@ -102,12 +103,12 @@ export function LumenWhatsappSimulator({ onClose, onSendToChat }) {
             />
           </div>
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">Produto em negociação:</label>
+            <label className="text-[10px] text-slate-400 block mb-1">Produto (opcional):</label>
             <input
               type="text"
               value={selectedProduct}
               onChange={(e) => setSelectedProduct(e.target.value)}
-              placeholder="Ex: Letreiro Neon ou Relógio"
+              placeholder="Ex: Relógio, Luminária..."
               className="w-full bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-xs text-white focus:outline-none focus:border-emerald-500 truncate"
             />
           </div>
@@ -161,27 +162,33 @@ export function LumenWhatsappSimulator({ onClose, onSendToChat }) {
           ))}
         </div>
 
-        {/* Objeção personalizada (digitar mensagem livre do cliente) */}
-        <form onSubmit={handleCustomSubmit} className="pt-2 border-t border-slate-800">
-          <label className="text-[10px] font-bold text-slate-400 mb-1 block">
-            Outra mensagem? Cole o que o cliente disse:
+        {/* Mensagem personalizada (digitar mensagem livre do cliente) */}
+        <form onSubmit={handleCustomSubmit} className="pt-2 border-t border-slate-800 space-y-1.5">
+          <label className="text-[10px] font-bold text-slate-400 block">
+            Mensagem livre? Cole a mensagem que o cliente enviou:
           </label>
           <div className="flex gap-1.5">
             <input
               type="text"
               value={customInput}
               onChange={(e) => setCustomInput(e.target.value)}
-              placeholder="Ex: O cliente falou que na Shopee tá com frete grátis..."
+              placeholder="Ex: 'o ponteiro do relógio veio solto' ou 'o acrílico tá fosco'..."
               className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
             />
             <button
               type="submit"
               disabled={!customInput.trim()}
               className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition active:scale-95"
+              title="Perguntar ao Lumen no Chat"
             >
-              <Send className="size-3" /> Analisar
+              <Send className="size-3" /> Perguntar ao Lumen
             </button>
           </div>
+          {customInput.trim() && (
+            <p className="text-[10px] text-emerald-400 font-medium">
+              💡 As 3 opções acima já foram adaptadas para o tema da sua mensagem!
+            </p>
+          )}
         </form>
       </div>
     </div>

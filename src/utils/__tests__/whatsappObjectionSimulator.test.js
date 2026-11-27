@@ -41,4 +41,16 @@ describe('whatsappObjectionSimulator (Simulador de WhatsApp)', () => {
     expect(authority.text.toLowerCase()).toContain('embalagem industrial');
     expect(authority.text.toLowerCase()).toContain('bolha');
   });
+
+  it('deve gerar resposta técnica correta para ponteiro de relógio solto sem confundir com pré-venda', () => {
+    const scripts = generateObjectionScripts({
+      customText: 'o ponteiro do relógio veio solto'
+    });
+
+    expect(scripts.title).toContain('Ponteiro do Relógio');
+    const stepApproach = scripts.approaches.find(a => a.type === 'empática');
+    expect(stepApproach.text).toContain('máquina quartzo');
+    expect(stepApproach.text).toContain('horas');
+    expect(stepApproach.text).toContain('minutos');
+  });
 });

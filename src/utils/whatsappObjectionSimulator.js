@@ -10,48 +10,130 @@ export const PRESET_OBJECTIONS = [
     id: 'preco',
     label: '🏷️ "Achei caro / Na concorrência tem mais barato"',
     customerQuote: 'Gostei bastante, mas achei um pouco caro... vi outro vendedor fazendo por menos.',
-    category: 'Valor & Preço'
+    category: 'Vendas & Negociação'
   },
   {
     id: 'frete',
     label: '🚚 "O frete ficou muito alto para o meu CEP"',
     customerQuote: 'Adorei a peça, mas o frete pro meu endereço deu quase o preço do produto!',
-    category: 'Logística'
+    category: 'Vendas & Negociação'
   },
   {
     id: 'avaria',
-    label: '📦 "Tenho medo de comprar acrílico/neon e quebrar no caminho"',
+    label: '📦 "Tenho medo de comprar e quebrar no caminho"',
     customerQuote: 'Fiquei com receio... se quebrar no transporte dos Correios ou transportadora, como fica?',
-    category: 'Segurança & Confiança'
+    category: 'Vendas & Segurança'
   },
   {
     id: 'prazo',
-    label: '⏳ "Qual o prazo de entrega? Preciso com urgência para presente"',
+    label: '⏳ "Qual o prazo de entrega? Preciso urgente"',
     customerQuote: 'Preciso disso até sexta-feira sem falta para um aniversário, dá tempo?',
-    category: 'Urgência'
+    category: 'Vendas & Prazos'
+  },
+  {
+    id: 'ponteiro',
+    label: '🕰️ "O ponteiro do relógio veio solto (Pós-Venda)"',
+    customerQuote: 'Abri a caixa e o ponteiro do relógio está solto, veio com defeito?',
+    category: 'Pós-Venda & Suporte'
+  },
+  {
+    id: 'pelicula',
+    label: '✨ "O acrílico parece fosco ou riscado (Película)"',
+    customerQuote: 'Achei que o acrílico fosse espelhado, mas parece fosco e sem brilho...',
+    category: 'Pós-Venda & Suporte'
   },
   {
     id: 'personalizado',
-    label: '🎨 "Vocês fazem do meu jeito com meu nome / logotipo?"',
+    label: '🎨 "Vocês fazem com meu nome / logotipo?"',
     customerQuote: 'Dá pra colocar o meu nome ou a logo da minha empresa? Como funciona a arte?',
-    category: 'Personalização'
+    category: 'Vendas & Personalização'
   },
   {
     id: 'confianca',
-    label: '🛡️ "Vocês são confiáveis? Tem garantia de fabricação?"',
+    label: '🛡️ "Vocês são confiáveis? Tem garantia de fábrica?"',
     customerQuote: 'Nunca comprei pela internet com vocês, é confiável? Como funciona se der defeito?',
-    category: 'Garantia'
+    category: 'Vendas & Garantia'
   }
 ];
 
 /**
  * Gera as 3 respostas psicológicas prontas para WhatsApp
  */
-export function generateObjectionScripts({ objectionId = 'preco', customText = '', productName = 'peça decorativa', clientName = '' }) {
+export function generateObjectionScripts({ objectionId = 'preco', customText = '', productName = '', clientName = '' }) {
   const greeting = clientName ? `Olá, *${clientName}*! Tudo bem? 😊` : `Olá! Tudo bem? 😊`;
-  const prod = productName || 'nossa peça';
+  const prod = productName || 'sua peça';
 
-  switch (objectionId) {
+  // Se o usuário digitou texto livre, detecta inteligentemente o tema da mensagem
+  let effectiveId = objectionId;
+  if (customText) {
+    const low = customText.toLowerCase();
+    if (low.includes('ponteiro') || low.includes('relógio') || low.includes('relogio') || low.includes('mecanismo') || low.includes('tic tac') || low.includes('máquina') || low.includes('maquina')) {
+      effectiveId = 'ponteiro';
+    } else if (low.includes('película') || low.includes('pelicula') || low.includes('fosco') || low.includes('riscad') || low.includes('embaçad') || low.includes('arranhao')) {
+      effectiveId = 'pelicula';
+    } else if (low.includes('led') || low.includes('neon') || low.includes('fonte') || low.includes('não acende') || low.includes('nao acende') || low.includes('bivolt')) {
+      effectiveId = 'led_nao_liga';
+    } else if (low.includes('quebr') || low.includes('rachad') || low.includes('trincad') || low.includes('avari')) {
+      effectiveId = 'avaria';
+    } else if (low.includes('caro') || low.includes('desconto') || low.includes('preço') || low.includes('preco') || low.includes('menos')) {
+      effectiveId = 'preco';
+    } else if (low.includes('frete') || low.includes('cep') || low.includes('envio')) {
+      effectiveId = 'frete';
+    } else if (low.includes('prazo') || low.includes('demor') || low.includes('aniversário') || low.includes('aniversario') || low.includes('urgente')) {
+      effectiveId = 'prazo';
+    }
+  }
+
+  switch (effectiveId) {
+    case 'ponteiro':
+      return {
+        title: 'Suporte de Montagem: Ponteiro do Relógio Solto',
+        approaches: [
+          {
+            type: 'empática',
+            badge: '🛠️ Passo a Passo Fácil (Encaixe Rápido)',
+            subtitle: 'Tranquiliza o cliente explicando que é encaixe por pressão para não entortar',
+            text: `${greeting}\n\nPode ficar super tranquilo(a)! Não é defeito, é super normal e fácil de resolver. 😊\n\nComo os ponteiros são de alumínio fino e delicado, eles são *projetados para encaixe por pressão no eixo da máquina quartzo* justamente para não entortarem com o balanço do transporte dos Correios.\n\n✨ *Para encaixar leva menos de 10 segundos:*\n1️⃣ Encaixe primeiro o *ponteiro menor (horas)* virado para cima (apontando para o 12) e aperte levemente com o polegar no centro até fixar;\n2️⃣ Em seguida, encaixe o *ponteiro maior (minutos)* também apontando para o 12 e pressione suavemente;\n3️⃣ Por último, coloque o *ponteiro fininho (segundos)* no pino central.\n\nDepois é só colocar uma pilha AA nova e regular o horário pela *rosca giratória atrás da máquina*! Me avisa se deu certinho aí? ⏰👍`
+          },
+          {
+            type: 'autoridade',
+            badge: '🎥 Suporte VIP & Vídeo Demonstrativo',
+            subtitle: 'Oferece vídeo curto e assistência humana direta',
+            text: `${greeting}\n\nOpa, que bom que me avisou! Isso é bem simples de ajustar. 👍\n\nA máquina dos nossos relógios tem o eixo de pressão de alta precisão. Caso ele tenha se soltado no caminho, basta reposicionar os ponteiros no pino central pressionando de leve com o dedo.\n\n📱 *Quer que eu te mande um vídeo curtinho de 15 segundos mostrando como é fácil o encaixe?* É só me confirmar que te mando agora mesmo!`
+          },
+          {
+            type: 'fechamento',
+            badge: '🛡️ Garantia Fabril Total (Reposição se Danificado)',
+            subtitle: 'Garante a troca imediata caso o pino esteja quebrado',
+            text: `${greeting}\n\nFique 100% tranquilo(a)! Você comprou com *Garantia Total de Fábrica*.\n\nSe ao tentar encaixar você notar que o pino ou o ponteiro quebrou ou amassou no transporte, não se preocupe: *nós enviamos um kit de ponteiros ou mecanismo novinho para você sem nenhum custo adicional*!\n\nDá uma olhadinha no encaixe e me avisa aqui que a gente resolve na hora para você. Nosso compromisso é ver sua parede linda! 🤝`
+          }
+        ]
+      };
+
+    case 'pelicula':
+      return {
+        title: 'Suporte Técnico: Película Protetora do Acrílico',
+        approaches: [
+          {
+            type: 'empática',
+            badge: '✨ O Segredo do Brilho (Película Invisível)',
+            subtitle: 'Explica que o fosco é apenas a película plástica de fábrica',
+            text: `${greeting}\n\nPode comemorar porque a sua peça está perfeita! 😍✨\n\nEssa aparência fosca ou leitosa é na verdade uma *película plástica protetora de fábrica* bem fininha que aplicamos sobre o acrílico espelhado para não riscar nem marcar dedo durante o corte a laser e o transporte.\n\n👉 *Como remover:* Com a pontinha da unha ou uma fita adesiva, puxe a beiradinha da película em um dos cantos e puxe devagar. Você vai ver o *efeito espelho cristalino brilhante e impecável* aparecer na hora!\n\nFaz o teste aí e me conta o que achou do brilho! Tenho certeza que vai amar! 💎`
+          },
+          {
+            type: 'autoridade',
+            badge: '🛡️ Proteção Industrial de Fábrica',
+            subtitle: 'Destaca que a fábrica envia blindado para conservação',
+            text: `${greeting}\n\nIsso acontece com frequência! O acrílico espelhado que utilizamos é o nobre *Cast Virgem*, e ele vem de fábrica com uma película transparente/azulada anti-risco de alta proteção.\n\nAssim que você remover essa película protetora, a peça revela todo o reflexo nítido de espelho nobre. Me manda uma foto depois de tirar para eu ver como ficou na sua parede? 📸🌟`
+          },
+          {
+            type: 'fechamento',
+            badge: '🤝 Suporte e Acompanhamento',
+            subtitle: 'Se coloca à disposição para qualquer dúvida de fixação',
+            text: `${greeting}\n\nNão se preocupe, é só puxar a película protetora transparente da frente! Ela serve justamente para garantir que você seja a primeira pessoa a ver o espelho 100% novinho.\n\nQualquer dificuldade para puxar a pontinha me avisa aqui que te auxilio na hora! 😉`
+          }
+        ]
+      };
     case 'preco':
       return {
         title: 'Objeção de Preço ("Achei Caro")',
