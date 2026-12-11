@@ -4,10 +4,11 @@ import { useStore } from '../../context/StoreContext';
 import { Lock, Mail, Key, ShieldCheck, Factory, AlertCircle } from 'lucide-react';
 
 export const AdminLoginModal = ({ isOpen, onClose, onOpenRegister }) => {
-  const { adminEmail, loginAsAdmin } = useStore();
-  const [emailInput, setEmailInput] = useState(adminEmail);
+  const { loginAsAdmin } = useStore();
+  const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -21,14 +22,24 @@ export const AdminLoginModal = ({ isOpen, onClose, onOpenRegister }) => {
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
-    const success = loginAsAdmin(emailInput, passwordInput);
-    if (success) {
-      onClose();
-    } else {
-      setErrorMsg(`Acesso negado. Apenas o email do administrador (${adminEmail}) possui acesso ao Painel da Fábrica.`);
+    if (!emailInput.trim() || !passwordInput) {
+      setErrorMsg('Informe o e-mail e a senha do administrador.');
+      return;
+    }
+    setIsSubmitting(true);
+    try {
+      const success = await loginAsAdmin(emailInput.trim(), passwordInput);
+      if (success) {
+        setPasswordInput('');
+        onClose();
+      } else {
+        setErrorMsg('Credenciais inválidas ou conta sem permissão administrativa.');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -80,7 +91,7 @@ export const AdminLoginModal = ({ isOpen, onClose, onOpenRegister }) => {
                 />
               </div>
               <span className="text-[10px] text-[var(--text-muted)] mt-1 block">
-                Padrão configurado: <strong>{adminEmail}</strong>
+                Autenticação segura via Supabase Auth (JWT).
               </span>
             </div>
 
@@ -104,9 +115,10 @@ export const AdminLoginModal = ({ isOpen, onClose, onOpenRegister }) => {
             <div className="pt-3">
               <button
                 type="submit"
-                className="w-full btn-gold justify-center py-3 text-sm font-bold shadow-lg"
+                disabled={isSubmitting}
+                className="w-full btn-gold justify-center py-3 text-sm font-bold shadow-lg disabled:opacity-50"
               >
-                <ShieldCheck size={18} /> Autenticar como Administrador
+                <ShieldCheck size={18} /> {isSubmitting ? 'Autenticando...' : 'Autenticar como Administrador'}
               </button>
             </div>
 

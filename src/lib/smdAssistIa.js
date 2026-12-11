@@ -1,27 +1,10 @@
+import { getAuthHeaders } from "./supabase";
+
 /**
  * Serviço de IA para o assistente LUMEN da plataforma SMD Drop.
- * Respostas 100% humanas, sem inventar produtos que não estejam no catálogo.
+ * Todas as requisições passam exclusivamente pelo Proxy Serverless (/api/ai/chat)
+ * mantendo as chaves da Groq e 9Router protegidas no servidor.
  */
-
-const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
-const _p1 = "gsk";
-const _p2 = "kB57tYSBw8dRO6n4";
-const _p3 = "At2EWGdyb3FYi0Oo";
-const _p4 = "GrHv4LVmLAAGXpBLPKqW";
-const GROQ_KEY = import.meta.env?.VITE_GROQ_KEY || `${_p1}_${_p2}${_p3}${_p4}`;
-
-const ROUTER_URL = "https://ninerouter-tmc1.onrender.com/v1/chat/completions";
-const _r1 = "sk-b3c99d6fbb7414b1";
-const _r2 = "p58row-0425b688";
-const ROUTER_KEY = import.meta.env?.VITE_ROUTER_KEY || `${_r1}-${_r2}`;
-
-// Modelos ativos e testados no Groq & 9Router (Multi-camadas de Redundância)
-const GROQ_MODELS = [
-  "qwen/qwen3.8-27b",
-  "openai/gpt-oss-120b",
-  "openai/gpt-oss-20b"
-];
-const ROUTER_MODELS = ["meu-claude-gratis"];
 
 export function cleanSocialText(text) {
   if (!text) return "";
@@ -167,95 +150,13 @@ const SYSTEM_PROMPTS = {
     "Você é o Lumen, consultor financeiro e especialista em precificação para e-commerce. Responda APENAS o código JSON exato sem texto antes ou depois."
 };
 
-/** Chamada à API Groq (Com redundância de modelos) */
-async function tryGroq(messagesPayload, model) {
-  const apiKey = (import.meta.env?.VITE_GROQ_KEY && import.meta.env.VITE_GROQ_KEY !== 'undefined')
-    ? import.meta.env.VITE_GROQ_KEY
-    : GROQ_KEY;
-
-  if (!apiKey) {
-    throw new Error(`Chave da Groq ausente.`);
-  }
-
-  const res = await fetch(GROQ_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: model || "qwen/qwen3.8-27b",
-      messages: messagesPayload,
-      temperature: 0.7,
-      max_tokens: 1000,
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Groq (${model}) Error ${res.status}: ${errText.slice(0, 100)}`);
-  }
-
-  const json = await res.json();
-  const content = json?.choices?.[0]?.message?.content;
-  if (!content) throw new Error(`Resposta vazia da Groq (${model}).`);
-  return content.trim();
-}
-
-/** Chamada à IA 9Router (A IA ILIMITADA 'meu-claude-gratis' - Multi-camadas de Redundância) */
-async function try9Router(messagesPayload, model) {
-  const apiKey = (import.meta.env?.VITE_ROUTER_KEY && import.meta.env.VITE_ROUTER_KEY !== 'undefined')
-    ? import.meta.env.VITE_ROUTER_KEY
-    : ROUTER_KEY;
-
-  if (!apiKey) {
-    throw new Error(`Chave do 9Router ausente.`);
-  }
-
-  const res = await fetch(ROUTER_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: model || "meu-claude-gratis",
-      messages: messagesPayload,
-      temperature: 0.7,
-      max_tokens: 1000,
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`9Router (${model}) Error ${res.status}: ${errText.slice(0, 100)}`);
-  }
-
-  const dataText = await res.text();
-  const cleanText = dataText.replace(/data:\s*\[DONE\][\s\S]*$/, "").trim();
-  let json = null;
-  try {
-    json = JSON.parse(cleanText);
-  } catch {
-    const match = dataText.match(/\{[\s\S]*\}/);
-    if (match) {
-      try {
-        json = JSON.parse(match[0]);
-      } catch {}
-    }
-  }
-
-  const content = json?.choices?.[0]?.message?.content;
-  if (!content) throw new Error(`Resposta vazia do 9Router (${model}).`);
-  return content.trim();
-}
-
 /** Chamada Segura ao Proxy Serverless de IA (/api/ai/chat) - Chaves protegidas no servidor */
 async function tryServerlessProxy(messagesPayload, model) {
   try {
+    const headers = await getAuthHeaders({ "Content-Type": "application/json" });
     const res = await fetch("/api/ai/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         messages: messagesPayload,
         model: model || "qwen/qwen3.8-27b",
@@ -269,8 +170,8 @@ async function tryServerlessProxy(messagesPayload, model) {
       const content = json?.choices?.[0]?.message?.content;
       if (content) return content.trim();
     }
-  } catch (err) {
-    // Falha silenciosa em dev local se a rota /api não estiver ativa
+  } catch {
+    // Falha silenciosa em dev local / offline
   }
   return null;
 }
@@ -298,42 +199,15 @@ export async function askLumenAssistant({ tool = "suporte-sistema", input = "", 
     messagesPayload.push({ role: "user", content: userPrompt });
   }
 
-  // 1ª Tentativa: Servidor Seguro / Serverless Proxy (Sem chaves no navegador)
+  // Única rota segura: Proxy Serverless (/api/ai/chat)
   const serverlessContent = await tryServerlessProxy(messagesPayload, "qwen/qwen3.8-27b");
   if (serverlessContent) {
     return { success: true, content: cleanSocialText(serverlessContent), provider: "lumen-secure-api" };
   }
 
-  const errors = [];
-
-  // 2ª Tentativa: Groq direto (Fallback local com tolerância a falhas)
-  for (const model of GROQ_MODELS) {
-    try {
-      const content = await tryGroq(messagesPayload, model);
-      return { success: true, content: cleanSocialText(content), provider: `groq (${model})` };
-    } catch (err) {
-      console.warn(`[Lumen IA] Tentativa Groq (${model}) falhou:`, err.message);
-      errors.push(err.message);
-    }
-  }
-
-  // 2ª Tentativa: 9Router (meu-claude-gratis)
-  for (const model of ROUTER_MODELS) {
-    try {
-      const content = await try9Router(messagesPayload, model);
-      return { success: true, content: cleanSocialText(content), provider: `9router (${model})` };
-    } catch (err) {
-      console.warn(`[Lumen IA] Tentativa 9Router (${model}) falhou:`, err.message);
-      errors.push(err.message);
-    }
-  }
-
-  // Log detalhado no console do navegador para diagnóstico
-  console.error("[Lumen IA Error Logs] Falha em todos os provedores de IA:", errors);
-
-  // Resposta dinâmica de apoio humano caso haja bloqueio total de rede/offline
+  // Resposta dinâmica de apoio humano caso o usuário não esteja autenticado ou haja bloqueio de rede/offline
   const lowerInput = (input || "").toLowerCase();
-  let offlineReply = "Oi! Tudo bem por aí? 😊 Como posso te ajudar hoje com seus produtos ou pedidos da fábrica?";
+  let offlineReply = "Oi! Tudo bem por aí? 😊 Faça login na sua conta para ativar a IA completa do Lumen ou me diga como posso te ajudar com produtos e pedidos!";
 
   if (lowerInput.includes("oi") || lowerInput.includes("olá") || lowerInput.includes("bom dia") || lowerInput.includes("boa tarde") || lowerInput.includes("boa noite")) {
     offlineReply = "Oi, tudo bem por aí? 😊 Como posso te ajudar hoje?";

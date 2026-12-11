@@ -31,8 +31,7 @@ import {
   SMD_DROP_BENEFICIARY 
 } from '../../utils/pixGenerator';
 import { 
-  checkBancoInterPixStatus, 
-  simulateBancoInterPaymentConfirmation 
+  checkBancoInterPixStatus
 } from '../../lib/bancoInter';
 import { 
   createMercadoPagoPixPayment, 
@@ -60,8 +59,6 @@ export const ResellerWalletModal = ({ isOpen, onClose }) => {
   const [copiedCnpj, setCopiedCnpj] = useState(false);
   const [confirmingPayment, setConfirmingPayment] = useState(false);
 
-  if (!isOpen) return null;
-
   const safeBalance = Math.max(0, Number(walletBalance) || 0);
   const safeTransactions = Array.isArray(walletTransactions) ? walletTransactions : [];
   const currentRechargeValue = Math.max(0, Number(customAmount && Number(customAmount) > 0 ? customAmount : selectedAmount) || 0);
@@ -79,6 +76,7 @@ export const ResellerWalletModal = ({ isOpen, onClose }) => {
         const mpRes = await createMercadoPagoPixPayment({
           transaction_amount: currentRechargeValue,
           description: `Recarga Carteira SMD Drop R$ ${currentRechargeValue.toFixed(2)}`,
+          external_reference: `REC-${Date.now()}`,
           payer: {
             email: currentUser?.email || 'revendedor@smddrop.com.br',
             first_name: (currentUser?.name || 'Revendedor').split(' ')[0],
@@ -222,30 +220,47 @@ export const ResellerWalletModal = ({ isOpen, onClose }) => {
     };
   }, [pixGenerated, addWalletFunds, showNotification]);
 
-  const handleConfirmPixPayment = () => {
+  if (!isOpen) return null;
+
+  const handleConfirmPixPayment = async () => {
     if (!pixGenerated) return;
     setConfirmingPayment(true);
-    if (pixGenerated.txid) {
-      simulateBancoInterPaymentConfirmation(pixGenerated.txid);
-    }
-    setTimeout(() => {
+    try {
+      let confirmed = false;
+      if (pixGenerated.gateway === 'mercadopago' && pixGenerated.paymentId) {
+        const res = await checkMercadoPagoPaymentStatus(pixGenerated.paymentId);
+        confirmed = Boolean(res?.isApproved);
+      } else if (pixGenerated.txid) {
+        const res = await checkBancoInterPixStatus(pixGenerated.txid);
+        confirmed = res?.status === 'CONCLUIDA';
+      }
+
+      if (!confirmed) {
+        if (showNotification) {
+          showNotification('Pagamento ainda não confirmado pelo gateway bancário. Assim que compensar, o saldo entra automaticamente.', 'gold');
+        }
+        return;
+      }
+
       try {
         confetti({ particleCount: 60, spread: 50, origin: { y: 0.6 } });
-      } catch (e) {}
+      } catch {}
       if (addWalletFunds) {
         addWalletFunds({
           amount: pixGenerated.amount,
-          description: `Recarga PIX ${pixGenerated.gateway === 'mercadopago' ? 'Mercado Pago' : 'Banco Inter'} Instantânea`
+          description: `Recarga PIX ${pixGenerated.gateway === 'mercadopago' ? 'Mercado Pago' : 'Banco Inter'} Confirmada`,
+          txid: pixGenerated.paymentId ? String(pixGenerated.paymentId) : pixGenerated.txid
         });
       }
-      setConfirmingPayment(false);
       setPixGenerated(null);
       setCustomAmount('');
       setActiveTab('statement');
       if (showNotification) {
-        showNotification(`🎉 Recarga de R$ ${pixGenerated.amount.toFixed(2)} creditada com sucesso na sua carteira!`, 'success');
+        showNotification(`🎉 Recarga de R$ ${pixGenerated.amount.toFixed(2)} confirmada e creditada na sua carteira!`, 'success');
       }
-    }, 500);
+    } finally {
+      setConfirmingPayment(false);
+    }
   };
 
   const handleResetToRealMode = () => {

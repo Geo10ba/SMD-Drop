@@ -5,6 +5,8 @@
  * 2. Integração com Webhook Serverless (Evolution API / Z-API / WhatsApp Cloud)
  */
 
+import { getAuthHeaders } from '../lib/supabase';
+
 export const NOTIFICATION_EVENTS = {
   ORDER_CREATED: 'ORDER_CREATED',
   PRODUCTION_STARTED: 'PRODUCTION_STARTED',
@@ -161,9 +163,10 @@ export async function notifyResellerViaWhatsApp({ order, phone, eventType, autoO
 
   // 1. Tentar webhook serverless se configurado
   try {
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/whatsapp/notify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         phone: targetPhone,
         message,

@@ -1,4 +1,5 @@
 import dns from 'node:dns';
+import { applyCors, requireSupabaseUser } from '../_lib/auth.js';
 
 if (typeof dns.setDefaultResultOrder === 'function') {
   dns.setDefaultResultOrder('ipv4first');
@@ -11,14 +12,7 @@ if (typeof dns.setDefaultResultOrder === 'function') {
  */
 
 export default async function handler(req, res) {
-  // Configuração CORS
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applyCors(req, res, 'GET,OPTIONS,POST');
 
   if (req.method === 'OPTIONS') {
     res.status(200).end();
@@ -29,14 +23,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Método não permitido. Utilize POST.' });
   }
 
-  const _t1 = '9058354699';
-  const _t2 = 'AAHJBh7IbMQcA2DXkA94';
-  const _t3 = 'YOfy_du3xjpx-SI';
-  const DEFAULT_BOT_TOKEN = `${_t1}:${_t2}${_t3}`;
-  const DEFAULT_CHAT_ID = '8481479553';
+  const auth = await requireSupabaseUser(req, res);
+  if (!auth) return;
 
-  const token = process.env.TELEGRAM_BOT_TOKEN || DEFAULT_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID || DEFAULT_CHAT_ID;
+  const token = process.env.TELEGRAM_BOT_TOKEN || '';
+  const chatId = process.env.TELEGRAM_CHAT_ID || '';
 
   if (!token || !chatId) {
     console.warn('[Telegram Notify] TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID não configurados no servidor.');

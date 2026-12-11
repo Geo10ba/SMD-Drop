@@ -4,6 +4,8 @@
  * e gera links diretos para compartilhamento e rastreamento via Telegram Web/App (100% GRÁTIS).
  */
 
+import { getAuthHeaders } from '../lib/supabase';
+
 export const TELEGRAM_BOT_USERNAME = 'smddropbot';
 export const TELEGRAM_BOT_URL = `https://t.me/${TELEGRAM_BOT_USERNAME}`;
 
@@ -44,13 +46,10 @@ export async function notifyOrderToTelegram(orderData) {
       }))
     };
 
-    const endpoint = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'))
-      ? 'https://smd-drop.vercel.app/api/telegram/notify'
-      : '/api/telegram/notify';
-
-    const res = await fetch(endpoint, {
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+    const res = await fetch('/api/telegram/notify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload)
     });
 
@@ -96,13 +95,10 @@ export async function notifyOrderStatusToTelegram(orderData, newStatus, tracking
       }))
     };
 
-    const endpoint = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'))
-      ? 'https://smd-drop.vercel.app/api/telegram/notify'
-      : '/api/telegram/notify';
-
-    const res = await fetch(endpoint, {
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+    const res = await fetch('/api/telegram/notify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload)
     });
 
@@ -132,9 +128,10 @@ export async function notifyWalletRechargeToTelegram({ resellerName, resellerEma
       paymentId
     };
 
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch('/api/telegram/notify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload)
     });
 
@@ -167,13 +164,10 @@ export async function sendFactoryDailyBriefingToTelegram(metrics = {}) {
       productsCount: metrics.productsCount || 0
     };
 
-    const endpoint = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'))
-      ? 'https://smd-drop.vercel.app/api/telegram/notify'
-      : '/api/telegram/notify';
-
-    const res = await fetch(endpoint, {
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+    const res = await fetch('/api/telegram/notify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload)
     });
 

@@ -119,9 +119,8 @@ export const CheckoutModal = ({ isOpen, onClose, onOpenWallet }) => {
     }
   };
 
-  if (!isOpen || cart.length === 0) return null;
-
-  const wholesaleSubtotal = cart.reduce((acc, item) => {
+  const safeCart = Array.isArray(cart) ? cart : [];
+  const wholesaleSubtotal = safeCart.reduce((acc, item) => {
     const itemPrice = Number(item.unitWholesalePrice ?? item.wholesalePrice ?? item.price ?? 0) || 0;
     const itemQty = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
     return acc + (itemPrice * itemQty);
@@ -279,8 +278,10 @@ export const CheckoutModal = ({ isOpen, onClose, onOpenWallet }) => {
     };
   }, [isOpen, step, paymentMethod, mpPixData, isMpApproved]);
 
-  const handleFinalizeOrder = (extra = {}) => {
-    submitOrder({
+  if (!isOpen || safeCart.length === 0) return null;
+
+  const handleFinalizeOrder = async (extra = {}) => {
+    const createdOrder = await submitOrder({
       resellerName: currentUser?.name || "Sua Loja / Revendedor Autorizado",
       resellerEmail: currentUser?.email || "revendedor@smddrop.com.br",
       resellerDocument: currentUser?.cnpj || "MEI - Isento",
@@ -313,6 +314,10 @@ export const CheckoutModal = ({ isOpen, onClose, onOpenWallet }) => {
       total: finalTotal,
       trackingCode: dispatchMode === 'marketplace_label' ? `ML-BR${Math.floor(100000 + Math.random() * 900000)}` : `SS${Math.floor(100000000 + Math.random() * 900000000)}BR`
     });
+
+    if (!createdOrder) {
+      return;
+    }
 
     // Trigger fireworks animation
     confetti({

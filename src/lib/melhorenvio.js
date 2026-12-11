@@ -55,18 +55,7 @@ export function getMelhorEnvioBaseUrl(sandbox) {
 }
 
 async function fetchWithCorsFallback(url, options) {
-  try {
-    const res = await fetch(url, options);
-    return res;
-  } catch (err) {
-    try {
-      const proxyUrl = `https://corsproxy.io/?${encodeURIComponent(url)}`;
-      const proxyRes = await fetch(proxyUrl, options);
-      return proxyRes;
-    } catch {
-      throw err;
-    }
-  }
+  return fetch(url, options);
 }
 
 /**

@@ -1,22 +1,40 @@
+import crypto from 'node:crypto';
+import { getSupabaseServerConfig } from '../_lib/auth.js';
+
 /**
  * Vercel Serverless Function: Webhook do Mercado Pago
  * Recebe notificações automáticas de pagamentos e atualiza o status do pedido
  * para "em_producao" no Supabase automaticamente.
  */
 
+function verifyMercadoPagoSignature(req, paymentId) {
+  const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
+  if (!secret) return true; // Se não configurado, confia na consulta direta à API MP abaixo
+
+  const xSignature = req.headers?.['x-signature'];
+  const xRequestId = req.headers?.['x-request-id'];
+  if (!xSignature || !xRequestId || !paymentId) return false;
+
+  const parts = Object.fromEntries(
+    String(xSignature)
+      .split(',')
+      .map((part) => part.split('=').map((s) => s.trim()))
+      .filter((pair) => pair.length === 2)
+  );
+  if (!parts.ts || !parts.v1) return false;
+
+  const manifest = `id:${paymentId};request-id:${xRequestId};ts:${parts.ts};`;
+  const hmac = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(hmac), Buffer.from(parts.v1));
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST' && req.method !== 'GET') {
     return res.status(405).json({ error: 'Método não permitido.' });
   }
 
-  const _mp1 = 'APP_USR-800526920174';
-  const _mp2 = '1053-081521-0468bfddeb';
-  const _mp3 = '86eb88b9f188cbf63ada1a-359822476';
-  const DEFAULT_MP_ACCESS_TOKEN = `${_mp1}${_mp2}${_mp3}`;
-
-  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN || process.env.VITE_MERCADOPAGO_ACCESS_TOKEN || DEFAULT_MP_ACCESS_TOKEN;
-  const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://aghbrlihahygczzvxvim.supabase.co';
-  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN || '';
+  const { url: supabaseUrl, serviceRoleKey: supabaseKey } = getSupabaseServerConfig();
 
   try {
     // Obter ID do pagamento notificado
@@ -26,6 +44,10 @@ export default async function handler(req, res) {
     if (!paymentId || (topic && !topic.includes('payment'))) {
       // Retorna 200 para eventos não relacionados a pagamento
       return res.status(200).json({ received: true, ignored: true });
+    }
+
+    if (!verifyMercadoPagoSignature(req, paymentId)) {
+      return res.status(401).json({ error: 'Assinatura do webhook Mercado Pago inválida.' });
     }
 
     if (!accessToken) {
@@ -49,35 +71,53 @@ export default async function handler(req, res) {
     const status = payment.status; // 'approved', 'pending', 'rejected', etc.
     const externalRef = payment.external_reference; // ex: 'ORD-1234' ou 'order-123'
 
-    // Se o pagamento foi aprovado, atualizar status no Supabase
+    // Se o pagamento foi aprovado, atualizar pedido ou creditar carteira no Supabase
     if (status === 'approved' && externalRef && supabaseUrl && supabaseKey) {
-      const orderId = externalRef.replace('order-', '').replace('ORD-MP-', 'ORD-');
+      if (externalRef.startsWith('REC-') || externalRef.startsWith('WALLET-')) {
+        const resellerEmail = payment.metadata?.reseller_email || payment.payer?.email || '';
+        const amount = Number(payment.transaction_amount || 0);
+        if (resellerEmail && amount > 0) {
+          await fetch(`${supabaseUrl}/rest/v1/rpc/credit_reseller_wallet`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: supabaseKey,
+              Authorization: `Bearer ${supabaseKey}`,
+            },
+            body: JSON.stringify({
+              p_email: resellerEmail,
+              p_amount: amount,
+              p_description: `Recarga PIX Mercado Pago #${paymentId}`,
+              p_txid: String(paymentId),
+            }),
+          });
+        }
+      } else {
+        const orderId = externalRef.replace('order-', '').replace('ORD-MP-', 'ORD-');
 
-      const updateRes = await fetch(`${supabaseUrl}/rest/v1/orders?id=eq.${orderId}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: supabaseKey,
-          Authorization: `Bearer ${supabaseKey}`,
-          Prefer: 'return=minimal',
-        },
-        body: JSON.stringify({
-          status: 'em_producao',
-        }),
-      });
+        const updateRes = await fetch(`${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`,
+            Prefer: 'return=minimal',
+          },
+          body: JSON.stringify({
+            status: 'em_producao',
+          }),
+        });
 
-      console.log(`[Mercado Pago Webhook] Pedido ${orderId} atualizado para 'em_producao'. HTTP: ${updateRes.status}`);
+        console.log(`[Mercado Pago Webhook] Pedido ${orderId} atualizado para 'em_producao'. HTTP: ${updateRes.status}`);
+      }
 
       // Notificar aprovação automática no Telegram (@smddropbot)
-      const _t1 = '9058354699';
-      const _t2 = 'AAHJBh7IbMQcA2DXkA94';
-      const _t3 = 'YOfy_du3xjpx-SI';
-      const telegramToken = process.env.TELEGRAM_BOT_TOKEN || `${_t1}:${_t2}${_t3}`;
-      const telegramChatId = process.env.TELEGRAM_CHAT_ID || '8481479553';
+      const telegramToken = process.env.TELEGRAM_BOT_TOKEN || '';
+      const telegramChatId = process.env.TELEGRAM_CHAT_ID || '';
       if (telegramToken && telegramChatId) {
         try {
           const valor = Number(payment.transaction_amount || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-          const textMsg = `✅ <b>PAGAMENTO PIX MERCADO PAGO CONFIRMADO!</b>\n\n📦 <b>Pedido:</b> <code>${orderId}</code>\n💵 <b>Valor Pago:</b> ${valor}\n🔖 <b>ID Transação:</b> <code>${paymentId}</code>\n🏭 <b>Status:</b> Em Produção (Liberado na esteira fabril!)\n🕒 <b>Horário:</b> ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
+          const textMsg = `✅ <b>PAGAMENTO PIX MERCADO PAGO CONFIRMADO!</b>\n\n📦 <b>Referência:</b> <code>${externalRef}</code>\n💵 <b>Valor Pago:</b> ${valor}\n🔖 <b>ID Transação:</b> <code>${paymentId}</code>\n🕒 <b>Horário:</b> ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
 
           await fetch(`https://api.telegram.org/bot${telegramToken}/sendMessage`, {
             method: 'POST',

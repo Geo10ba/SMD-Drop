@@ -1,28 +1,19 @@
 -- =============================================================================
--- SCRIPT OFICIAL: LIBERAÇÃO TOTAL DE ACESSO DO SISTEMA AO SUPABASE (RLS)
+-- SCRIPT DE REFORÇO DE SEGURANÇA (RLS ATIVO) — SMD DROP
 -- =============================================================================
--- Execute este script no SQL Editor do seu projeto Supabase:
--- Link direto: https://supabase.com/dashboard/project/aghbrlihahygczzvxvim/sql
---
--- Isso garante que:
--- 1. Qualquer pedido finalizado pelo revendedor salve 100% no banco de dados.
--- 2. Qualquer atualização de status, produto ou categoria salve no banco sem bloqueios.
+-- ATENÇÃO: Nunca desabilite o Row Level Security (RLS) em produção.
+-- Este script garante que o RLS esteja ATIVO em todas as tabelas e que
+-- apenas usuários autenticados e o Admin (via Supabase Auth JWT) acessem seus dados.
+-- Para aplicar as políticas completas e RPCs atômicas, execute schema.sql.
 -- =============================================================================
 
--- 1. Desabilita RLS para operação contínua e sem bloqueios no frontend
-ALTER TABLE IF EXISTS public.orders DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.order_items DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.categories DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.products DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.company_settings DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.materials DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.users DISABLE ROW LEVEL SECURITY;
-ALTER TABLE IF EXISTS public.wallet_transactions DISABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.order_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.company_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.materials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.wallet_transactions ENABLE ROW LEVEL SECURITY;
 
--- 2. Concede permissões completas para as chaves pública (anon), autenticada e admin
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
-GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
-
--- 3. Confirmação
-SELECT 'Banco de dados 100% liberado para o SMD Drop!' AS status;
+SELECT 'RLS ativo e protegido em todas as tabelas do SMD Drop!' AS status;

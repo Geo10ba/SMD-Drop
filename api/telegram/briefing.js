@@ -1,4 +1,5 @@
 import dns from 'node:dns';
+import { applyCors, requireSupabaseUser } from '../_lib/auth.js';
 
 if (typeof dns.setDefaultResultOrder === 'function') {
   dns.setDefaultResultOrder('ipv4first');
@@ -6,30 +7,27 @@ if (typeof dns.setDefaultResultOrder === 'function') {
 
 /**
  * Vercel Serverless Function: Disparo de Briefing Matinal no Telegram
- * Pode ser chamado via Cron Job Vercel (GET) ou pelo painel fabril (POST).
+ * Pode ser chamado via Cron Job Vercel (GET com CRON_SECRET) ou pelo painel fabril (POST admin).
  */
 
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applyCors(req, res, 'GET,OPTIONS,POST');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
 
-  const _t1 = '9058354699';
-  const _t2 = 'AAHJBh7IbMQcA2DXkA94';
-  const _t3 = 'YOfy_du3xjpx-SI';
-  const DEFAULT_BOT_TOKEN = `${_t1}:${_t2}${_t3}`;
-  const DEFAULT_CHAT_ID = '8481479553';
+  const cronSecret = process.env.CRON_SECRET;
+  const authHeader = req.headers?.authorization || '';
+  const isValidCron = Boolean(cronSecret && authHeader === `Bearer ${cronSecret}`);
 
-  const token = process.env.TELEGRAM_BOT_TOKEN || DEFAULT_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID || DEFAULT_CHAT_ID;
+  if (!isValidCron) {
+    const auth = await requireSupabaseUser(req, res, { requireAdmin: true });
+    if (!auth) return;
+  }
+
+  const token = process.env.TELEGRAM_BOT_TOKEN || '';
+  const chatId = process.env.TELEGRAM_CHAT_ID || '';
 
   if (!token || !chatId) {
     return res.status(500).json({ error: 'Credenciais do Telegram não configuradas no servidor.' });

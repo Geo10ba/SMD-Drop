@@ -84,13 +84,9 @@ export const StoreProvider = ({ children }) => {
   // Theme Management (Default: 'light' Luxe)
   const [theme, setTheme] = useState('light');
 
-  // View Mode: 'reseller' or 'factory' (Persisted in localStorage & synced with URL hash)
+  // View Mode: 'reseller' or 'factory' (Acesso fabril validado por isAdmin no App.jsx)
   const [viewMode, setViewModeState] = useState(() => {
     if (typeof window !== 'undefined') {
-      const hash = window.location.hash || '';
-      if (hash.startsWith('#fabrica') || hash.startsWith('#/fabrica')) {
-        return 'factory';
-      }
       const saved = localStorage.getItem('smd_view_mode');
       if (saved === 'factory' || saved === 'reseller') return saved;
     }
@@ -107,28 +103,6 @@ export const StoreProvider = ({ children }) => {
   // Admin Auth State & Persistence
   const [adminEmail, setAdminEmail] = useState('geovancalado@gmail.com');
 
-  const defaultAdminUser = {
-    id: 'admin-geovan',
-    email: 'geovancalado@gmail.com',
-    name: 'Geovan Calado (Admin Fábrica)',
-    role: 'admin',
-    tier: 'Administrador',
-    discountPercent: 0
-  };
-
-  const defaultResellerUser = {
-    id: 'user-1',
-    email: 'revendedor@loja.com',
-    name: 'Lucas E-Commerce Store',
-    cnpj: '45.109.892/0001-99',
-    phone: '(11) 98765-4321',
-    pixKey: '45.109.892/0001-99',
-    role: 'reseller',
-    status: 'aprovado',
-    tier: 'Parceiro',
-    discountPercent: 0
-  };
-
   const [currentUser, setCurrentUserState] = useState(() => {
     if (typeof window !== 'undefined') {
       const savedUser = localStorage.getItem('smd_current_user');
@@ -136,23 +110,12 @@ export const StoreProvider = ({ children }) => {
         try {
           const parsed = JSON.parse(savedUser);
           if (parsed && parsed.email) {
-            if (parsed.email.toLowerCase() === adminEmail.toLowerCase()) {
-              parsed.role = 'admin';
-              parsed.tier = 'Administrador';
-              parsed.discountPercent = 0;
-            } else if (parsed.tier === 'VIP Gold') {
-              parsed.tier = 'Parceiro';
-              parsed.discountPercent = parsed.discountPercent === 100 ? 0 : (parsed.discountPercent || 0);
-            }
             return parsed;
           }
-        } catch (e) {}
+        } catch {}
       }
-      const hash = window.location.hash || '';
-      const mode = localStorage.getItem('smd_view_mode');
-      if (mode === 'factory' || hash.startsWith('#fabrica') || hash.startsWith('#/fabrica')) return defaultAdminUser;
     }
-    return null; // Visitantes não logados iniciam como Visitantes/Visitante Convidado
+    return null; // Visitantes não logados iniciam sem sessão privilegiada
   });
 
   const setCurrentUser = (user) => {
@@ -580,7 +543,7 @@ export const StoreProvider = ({ children }) => {
     showNotification('Saldo de simulação zerado! A carteira agora opera em modo real com R$ 0,00.', 'success');
   };
 
-  const addWalletFunds = ({ amount, description = 'Recarga via PIX Instantâneo' }) => {
+  const addWalletFunds = ({ amount, description = 'Recarga via PIX Instantâneo', txid = null }) => {
     const numAmount = Math.max(0, Number(amount) || 0);
     if (numAmount <= 0) return false;
 
@@ -594,6 +557,7 @@ export const StoreProvider = ({ children }) => {
 
     const newTx = {
       id: 'WTX-' + Date.now(),
+      txid: txid || null,
       type: 'credit',
       amount: numAmount,
       description,
@@ -621,11 +585,35 @@ export const StoreProvider = ({ children }) => {
     return true;
   };
 
-  const deductWalletFunds = ({ amount, orderId, description }) => {
+  const deductWalletFunds = async ({ amount, orderId, description }) => {
     const numAmount = Math.max(0, Number(amount) || 0);
+    if (numAmount <= 0) return false;
     if (walletBalance < numAmount) {
       showNotification(`Saldo insuficiente na carteira (Disponível: R$ ${walletBalance.toFixed(2)}).`, 'error');
       return false;
+    }
+
+    const client = getSupabaseClient();
+    if (client && currentUser?.id) {
+      try {
+        const { data: newBalance, error } = await client.rpc('debit_reseller_wallet', {
+          p_order_id: String(orderId || ''),
+          p_amount: numAmount,
+          p_description: description || `Pagamento Pedido ${orderId || ''}`
+        });
+        if (error) {
+          showNotification(error.message || 'Não foi possível debitar o saldo no servidor.', 'error');
+          return false;
+        }
+        if (typeof newBalance === 'number') {
+          setWalletBalanceState(Number(newBalance));
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('smd_wallet_balance', String(newBalance));
+          }
+        }
+      } catch (err) {
+        console.warn('[Wallet Debit RPC Warning]:', err.message);
+      }
     }
 
     setWalletBalanceState((prev) => {
@@ -727,6 +715,10 @@ export const StoreProvider = ({ children }) => {
   };
 
   const resetSystemForProduction = async () => {
+    if (currentUser?.role !== 'admin') {
+      showNotification('Acesso negado: apenas o administrador pode resetar o sistema.', 'error');
+      return false;
+    }
     setProducts([]);
     setCategories([]);
     setOrders([]);
@@ -798,23 +790,42 @@ export const StoreProvider = ({ children }) => {
     }, 4000);
   };
 
-  // Auth Functions
-  const loginAsAdmin = (email, password) => {
-    if (email.toLowerCase() === adminEmail.toLowerCase()) {
-      const adminUser = {
-        id: 'admin-1',
-        email: adminEmail,
-        name: 'Administrador da Fábrica',
-        role: 'admin'
-      };
-      setCurrentUser(adminUser);
-      setViewMode('factory');
-      showNotification('Autenticado como Administrador da Fábrica!');
-      return true;
-    } else {
-      showNotification('Email não autorizado como administrador.', 'error');
+  // Auth Functions (100% autenticadas via Supabase Auth)
+  const loginAsAdmin = async (email, password) => {
+    if (!email || !password || String(password).length < 6) {
+      showNotification('Informe o e-mail e a senha de administrador.', 'error');
       return false;
     }
+
+    const res = await signInWithSupabase({ email: email.trim().toLowerCase(), password });
+    if (!res.success || !res.user) {
+      showNotification(
+        res.error === 'Invalid login credentials' ? 'E-mail ou senha incorretos.' : (res.error || 'Falha na autenticação.'),
+        'error'
+      );
+      return false;
+    }
+
+    const isAllowedAdmin =
+      res.user.role === 'admin' ||
+      (res.user.email || '').toLowerCase() === adminEmail.toLowerCase();
+
+    if (!isAllowedAdmin) {
+      await signOutWithSupabase().catch(() => {});
+      showNotification('Acesso negado: esta conta não possui perfil de administrador.', 'error');
+      return false;
+    }
+
+    const adminUser = {
+      ...res.user,
+      role: 'admin',
+      tier: 'Administrador',
+      discountPercent: 0
+    };
+    setCurrentUser(adminUser);
+    setViewMode('factory');
+    showNotification('Autenticado como Administrador da Fábrica!');
+    return true;
   };
 
   // Baixa Automática de Matéria-Prima (Chapas de Acrílico / MDF / ACM) na Linha de Produção
@@ -886,124 +897,92 @@ export const StoreProvider = ({ children }) => {
     }
   };
 
-  const loginAsReseller = async (email, passwordOrName) => {
-    const isPassword = typeof passwordOrName === 'string' && passwordOrName.length >= 6;
-    let authUser = null;
-
-    if (isPassword) {
-      try {
-        const res = await signInWithSupabase({ email, password: passwordOrName });
-        if (res.success && res.user) {
-          authUser = res.user;
-        } else if (res.error && !res.error.includes('Failed to fetch')) {
-          showNotification(res.error === 'Invalid login credentials' ? 'E-mail ou senha incorretos.' : res.error, 'error');
-          return false;
-        }
-      } catch (e) {
-        console.warn('[Supabase Auth Fallback]', e);
-      }
+  const loginAsReseller = async (email, password) => {
+    if (!email || !password || typeof password !== 'string' || password.length < 6) {
+      showNotification('Informe um e-mail válido e senha com no mínimo 6 caracteres.', 'error');
+      return false;
     }
 
-    const isAdmin = email.toLowerCase() === adminEmail.toLowerCase();
-    const resellerUser = authUser || {
-      id: isAdmin ? 'admin-geovan' : 'user-' + Date.now(),
-      email,
-      name: (typeof passwordOrName === 'string' && !isPassword ? passwordOrName : (isAdmin ? 'Geovan Calado (Admin Fábrica)' : email.split('@')[0])),
-      cnpj: '45.109.892/0001-99',
-      phone: '(11) 99999-8888',
-      pixKey: email,
-      role: isAdmin ? 'admin' : 'reseller',
-      status: 'aprovado',
-      tier: isAdmin ? 'Administrador' : 'Parceiro',
-      discountPercent: 0
-    };
+    try {
+      const res = await signInWithSupabase({ email: email.trim().toLowerCase(), password });
+      if (!res.success || !res.user) {
+        showNotification(
+          res.error === 'Invalid login credentials'
+            ? 'E-mail ou senha incorretos.'
+            : (res.error || 'Não foi possível autenticar.'),
+          'error'
+        );
+        return false;
+      }
 
-    setCurrentUser(resellerUser);
-    setViewMode(isAdmin ? 'factory' : 'reseller');
-    showNotification(isAdmin ? '👑 Autenticado como Administrador da Fábrica!' : `Bem-vindo, ${resellerUser.name}!`);
+      const authenticatedUser = res.user;
+      const isAdminUser =
+        authenticatedUser.role === 'admin' ||
+        (authenticatedUser.email || '').toLowerCase() === adminEmail.toLowerCase();
 
-    // Sync to Supabase
-    syncToSupabase('users', {
-      id: resellerUser.id,
-      name: resellerUser.name,
-      email: resellerUser.email,
-      phone: resellerUser.phone,
-      cnpj: resellerUser.cnpj,
-      role: resellerUser.role,
-      status: resellerUser.status,
-      tier: resellerUser.tier
-    });
-
-    return true;
+      setCurrentUser(authenticatedUser);
+      if (authenticatedUser.walletBalance !== undefined) {
+        setWalletBalanceState(Number(authenticatedUser.walletBalance) || 0);
+      }
+      setViewMode(isAdminUser ? 'factory' : 'reseller');
+      showNotification(isAdminUser ? '👑 Autenticado como Administrador da Fábrica!' : `Bem-vindo, ${authenticatedUser.name}!`);
+      return true;
+    } catch (e) {
+      showNotification(`Erro de autenticação: ${e.message}`, 'error');
+      return false;
+    }
   };
 
   const registerReseller = async (userData) => {
     const sanitize = (str) => (typeof str === 'string' ? str.replace(/<[^>]*>?/gm, '').trim() : '');
 
     const userEmail = sanitize(userData.email).toLowerCase();
-    const isAdmin = userEmail === adminEmail.toLowerCase();
     const password = userData.password;
 
-    let authUser = null;
-    if (password && password.length >= 6) {
-      try {
-        const res = await signUpWithSupabase({
-          email: userEmail,
-          password,
-          metadata: {
-            storeName: sanitize(userData.storeName),
-            phone: sanitize(userData.phone),
-            cnpj: sanitize(userData.cnpj),
-            role: isAdmin ? 'admin' : 'reseller',
-            tier: isAdmin ? 'Administrador' : 'Parceiro'
-          }
-        });
-        if (res.success && res.user) {
-          authUser = res.user;
+    if (!userEmail || !password || password.length < 6) {
+      showNotification('Informe e-mail válido e senha com no mínimo 6 caracteres.', 'error');
+      return false;
+    }
+
+    try {
+      const res = await signUpWithSupabase({
+        email: userEmail,
+        password,
+        metadata: {
+          storeName: sanitize(userData.storeName),
+          phone: sanitize(userData.phone),
+          cnpj: sanitize(userData.cnpj),
+          role: 'reseller',
+          tier: 'Parceiro'
         }
-      } catch (e) {
-        console.warn('[Supabase Sign Up Exception]', e);
+      });
+
+      if (!res.success) {
+        showNotification(res.error || 'Não foi possível criar a conta.', 'error');
+        return false;
       }
-    }
 
-    const newResellerUser = authUser || {
-      id: isAdmin ? 'admin-geovan' : 'user-' + Date.now(),
-      name: sanitize(userData.storeName) || (isAdmin ? 'Geovan Calado (Admin Fábrica)' : 'Nova Loja Revendedora'),
-      email: userEmail,
-      phone: sanitize(userData.phone) || '(11) 99999-9999',
-      cnpj: sanitize(userData.cnpj) || '45.109.892/0001-99',
-      role: isAdmin ? 'admin' : 'reseller',
-      status: 'aprovado',
-      tier: isAdmin ? 'Administrador' : 'Parceiro',
-      discountPercent: 0,
-      totalOrders: 0,
-      totalSpent: 0.00,
-      createdAt: new Date().toISOString().split('T')[0]
-    };
+      if (!res.user) {
+        showNotification('Cadastro iniciado! Verifique seu e-mail para confirmar a conta antes de entrar.', 'gold');
+        return true;
+      }
 
-    setUsers((prev) => [newResellerUser, ...prev]);
-    setCurrentUser(newResellerUser);
-    setViewMode(isAdmin ? 'factory' : 'reseller');
+      const newResellerUser = {
+        ...res.user,
+        role: 'reseller',
+        tier: res.user.tier || 'Parceiro',
+        discountPercent: 0
+      };
 
-    if (isAdmin) {
-      showNotification(`👑 Conta de Administrador da Fábrica ativada! Bem-vindo, Geovan!`);
-    } else {
+      setUsers((prev) => [newResellerUser, ...prev.filter((u) => u.id !== newResellerUser.id)]);
+      setCurrentUser(newResellerUser);
+      setViewMode('reseller');
       showNotification(`🎉 Conta criada com sucesso! Bem-vindo, ${newResellerUser.name}!`);
+      return true;
+    } catch (e) {
+      showNotification(`Erro ao cadastrar: ${e.message}`, 'error');
+      return false;
     }
-
-    // Sync to Supabase table 'users'
-    syncToSupabase('users', {
-      id: newResellerUser.id,
-      name: newResellerUser.name,
-      email: newResellerUser.email,
-      phone: newResellerUser.phone,
-      cnpj: newResellerUser.cnpj,
-      role: newResellerUser.role,
-      status: newResellerUser.status,
-      tier: newResellerUser.tier
-    });
-
-    return true;
   };
 
   const logout = () => {
@@ -1258,8 +1237,12 @@ export const StoreProvider = ({ children }) => {
           }
         }
 
-        // 3. Fetch Orders from Supabase
-        const { data: dbOrders, error: ordErr } = await client.from('orders').select('*');
+        // 3. Fetch Orders from Supabase (com ordenação e limite para evitar sobrecarga)
+        const { data: dbOrders, error: ordErr } = await client
+          .from('orders')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(200);
         if (!ordErr && dbOrders && dbOrders.length > 0) {
           const normalizedOrders = dbOrders.map((o) => ({
             id: o.id,
@@ -1271,7 +1254,7 @@ export const StoreProvider = ({ children }) => {
             dispatchMode: o.dispatch_mode || o.dispatchMode || 'marketplace_label',
             marketplace: o.marketplace || 'Mercado Livre',
             trackingCode: o.tracking_code || o.trackingCode || null,
-            labelPdf: o.label_pdf || o.labelPdf || null,
+            labelPdf: o.label_pdf_url || o.label_pdf || o.labelPdf || null,
             createdAt: o.created_at || o.createdAt,
             items: Array.isArray(o.items) ? o.items.map((it) => ({
               ...it,
@@ -1284,10 +1267,35 @@ export const StoreProvider = ({ children }) => {
           }
         }
 
-        // 3.5. Checar sessão ativa e perfil autenticado no Supabase
+        // 3.5. Checar sessão ativa, saldo da carteira e histórico no Supabase
         const cloudUser = await getCurrentSupabaseUser();
         if (cloudUser) {
           setCurrentUserState(cloudUser);
+          if (typeof cloudUser.walletBalance === 'number') {
+            setWalletBalanceState(cloudUser.walletBalance);
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('smd_wallet_balance', String(cloudUser.walletBalance));
+            }
+          }
+          const { data: dbWalletTx, error: wtxErr } = await client
+            .from('wallet_transactions')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .limit(100);
+          if (!wtxErr && Array.isArray(dbWalletTx)) {
+            const normalizedTx = dbWalletTx.map((t) => ({
+              id: t.id,
+              txid: t.txid || null,
+              type: t.type,
+              amount: Number(t.amount) || 0,
+              description: t.description || '',
+              date: t.created_at
+            }));
+            setWalletTransactionsState(normalizedTx);
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('smd_wallet_transactions', JSON.stringify(normalizedTx));
+            }
+          }
         }
 
         // 4. Fetch Company Settings & Layout preferences from Supabase
@@ -1438,7 +1446,7 @@ export const StoreProvider = ({ children }) => {
           dispatchMode: raw.dispatch_mode || raw.dispatchMode || 'marketplace_label',
           marketplace: raw.marketplace || 'Mercado Livre',
           trackingCode: raw.tracking_code || raw.trackingCode || null,
-          labelPdf: raw.label_pdf || raw.labelPdf || null,
+          labelPdf: raw.label_pdf_url || raw.label_pdf || raw.labelPdf || null,
           createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
           items: Array.isArray(raw.items) ? raw.items.map((it) => ({
             ...it,
@@ -1478,7 +1486,7 @@ export const StoreProvider = ({ children }) => {
     if (typeof window !== 'undefined') {
       const handleWindowFocus = () => fetchSupabaseData();
       window.addEventListener('focus', handleWindowFocus);
-      const syncInterval = setInterval(fetchSupabaseData, 15000);
+      const syncInterval = setInterval(fetchSupabaseData, 60000);
       return () => {
         window.removeEventListener('focus', handleWindowFocus);
         clearInterval(syncInterval);
@@ -1702,7 +1710,7 @@ export const StoreProvider = ({ children }) => {
   };
 
   // Submit Order
-  const submitOrder = (orderData) => {
+  const submitOrder = async (orderData) => {
     const validation = validateOrder({
       ...orderData,
       resellerName: orderData.resellerName || currentUser?.name || 'Revendedor Convidado',
@@ -1766,11 +1774,14 @@ export const StoreProvider = ({ children }) => {
 
     if (isWalletPay) {
       const totalToPay = Number(orderData.total || orderData.wholesaleTotal || 0);
-      deductWalletFunds({
+      const debited = await deductWalletFunds({
         amount: totalToPay,
         orderId: newOrder.id,
         description: `Débito Pedido ${newOrder.id} (${newOrder.marketplace || 'Envio Direto'})`
       });
+      if (!debited) {
+        return null;
+      }
     }
 
     setOrders((prev) => [newOrder, ...prev]);

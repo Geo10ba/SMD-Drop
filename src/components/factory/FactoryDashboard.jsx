@@ -211,7 +211,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
     setMpTesting(true);
     setMpTestResult(null);
     try {
-      const res = await testMercadoPagoToken(mpConfig.accessToken);
+      const res = await testMercadoPagoToken();
       setMpTestResult(res);
       if (res.success) {
         showNotification(res.message, 'success');
@@ -2173,15 +2173,11 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-[var(--text-muted)] uppercase mb-1">
-                    Access Token (Produção ou Teste)
+                    Access Token (Servidor)
                   </label>
-                  <input
-                    type="password"
-                    value={mpConfig.accessToken || ''}
-                    onChange={(e) => setMpConfig({ ...mpConfig, accessToken: e.target.value })}
-                    placeholder="APP_USR-80052692..."
-                    className="input-field text-xs font-mono"
-                  />
+                  <div className="input-field text-xs font-mono text-[var(--text-muted)] bg-[var(--bg-surface)] flex items-center">
+                    Configurado via variável de ambiente MERCADOPAGO_ACCESS_TOKEN no servidor
+                  </div>
                 </div>
 
                 <div>
@@ -2192,7 +2188,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
                     type="text"
                     value={mpConfig.publicKey || ''}
                     onChange={(e) => setMpConfig({ ...mpConfig, publicKey: e.target.value })}
-                    placeholder="APP_USR-3f850b72..."
+                    placeholder="APP_USR-..."
                     className="input-field text-xs font-mono"
                   />
                 </div>

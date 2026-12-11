@@ -1,17 +1,12 @@
+import { applyCors, requireSupabaseUser } from '../_lib/auth.js';
+
 /**
  * Vercel Serverless Function: Geração Segura de PIX no Mercado Pago
  * Mantém o ACCESS_TOKEN protegido no servidor.
  */
 
 export default async function handler(req, res) {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applyCors(req, res, 'GET,OPTIONS,POST');
 
   if (req.method === 'OPTIONS') {
     res.status(200).end();
@@ -22,12 +17,10 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Método não permitido. Utilize POST.' });
   }
 
-  const _mp1 = 'APP_USR-800526920174';
-  const _mp2 = '1053-081521-0468bfddeb';
-  const _mp3 = '86eb88b9f188cbf63ada1a-359822476';
-  const DEFAULT_MP_ACCESS_TOKEN = `${_mp1}${_mp2}${_mp3}`;
+  const auth = await requireSupabaseUser(req, res);
+  if (!auth) return;
 
-  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN || process.env.VITE_MERCADOPAGO_ACCESS_TOKEN || DEFAULT_MP_ACCESS_TOKEN;
+  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN || '';
 
   if (!accessToken) {
     return res.status(500).json({ 

@@ -1,17 +1,12 @@
+import { applyCors, requireSupabaseUser } from '../_lib/auth.js';
+
 /**
  * Vercel Serverless Function: Proxy Seguro de IA para o Assistente Lumen
  * Protege as chaves de API da Groq e 9Router no servidor.
  */
 
 export default async function handler(req, res) {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applyCors(req, res, 'GET,OPTIONS,POST');
 
   if (req.method === 'OPTIONS') {
     res.status(200).end();
@@ -22,14 +17,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Método não permitido. Utilize POST.' });
   }
 
-  const _g1 = 'gsk';
-  const _g2 = 'kB57tYSBw8dRO6n4';
-  const _g3 = 'At2EWGdyb3FYi0Oo';
-  const _g4 = 'GrHv4LVmLAAGXpBLPKqW';
-  const groqKey = process.env.GROQ_KEY || process.env.VITE_GROQ_KEY || `${_g1}_${_g2}${_g3}${_g4}`;
-  const _r1 = 'sk-b3c99d6fbb7414b1';
-  const _r2 = 'p58row-0425b688';
-  const routerKey = process.env.ROUTER_KEY || process.env.VITE_ROUTER_KEY || `${_r1}-${_r2}`;
+  const auth = await requireSupabaseUser(req, res);
+  if (!auth) return;
+
+  const groqKey = process.env.GROQ_KEY || '';
+  const routerKey = process.env.ROUTER_KEY || '';
 
   const { messages, model, temperature, max_tokens } = req.body || {};
 

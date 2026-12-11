@@ -18,12 +18,13 @@ export const getSupabaseCredentials = () => {
   }
 
   const envUrl = import.meta.env?.VITE_SUPABASE_URL;
+  const envKey = import.meta.env?.VITE_SUPABASE_ANON_KEY;
 
   const isValidUrl = (u) => u && typeof u === 'string' && u.startsWith('https://') && u.includes('.supabase.');
   const isValidKey = (k) => k && typeof k === 'string' && k.length > 30 && !k.includes('sua_anon_key') && !k.includes('1740216255');
 
   const url = isValidUrl(customUrl) ? customUrl : (isValidUrl(envUrl) ? envUrl : DEFAULT_SUPABASE_URL);
-  const key = isValidKey(customKey) ? customKey : DEFAULT_SUPABASE_KEY;
+  const key = isValidKey(customKey) ? customKey : (isValidKey(envKey) ? envKey : DEFAULT_SUPABASE_KEY);
 
   return { url, key };
 };
@@ -53,6 +54,24 @@ export const getSupabaseClient = () => {
 };
 
 export const supabase = getSupabaseClient();
+
+/**
+ * Retorna cabeçalhos com o JWT da sessão atual no Supabase Auth (para rotas /api/*).
+ */
+export const getAuthHeaders = async (extraHeaders = {}) => {
+  const headers = { ...extraHeaders };
+  const client = getSupabaseClient();
+  if (!client) return headers;
+  try {
+    const { data: { session } } = await client.auth.getSession();
+    if (session?.access_token) {
+      headers.Authorization = `Bearer ${session.access_token}`;
+    }
+  } catch {
+    // Sem sessão ativa
+  }
+  return headers;
+};
 
 /**
  * Test connection to Supabase
@@ -129,20 +148,24 @@ export const signUpWithSupabase = async ({ email, password, metadata = {} }) => 
 
     const authUser = data?.user;
     if (authUser) {
-      // Upsert profile in 'users' table
+      const isOwnerEmail = authUser.email?.toLowerCase() === 'geovancalado@gmail.com';
       const profileData = {
         id: authUser.id,
         email: authUser.email,
         name: metadata.storeName || metadata.name || authUser.email.split('@')[0],
         phone: metadata.phone || '',
         cnpj: metadata.cnpj || '',
-        role: metadata.role || (authUser.email.toLowerCase() === 'geovancalado@gmail.com' ? 'admin' : 'reseller'),
+        role: isOwnerEmail ? 'admin' : 'reseller',
         status: 'aprovado',
-        tier: metadata.tier || 'Bronze',
-        wallet_balance: metadata.wallet_balance || 0
+        tier: isOwnerEmail ? 'Administrador' : (metadata.tier || 'Bronze'),
+        wallet_balance: 0
       };
 
-      await client.from('users').upsert(profileData, { onConflict: 'id' }).catch(() => {});
+      try {
+        await client.from('users').upsert(profileData, { onConflict: 'id' });
+      } catch {
+        // Ignora erro caso RLS exija confirmação de e-mail prévia
+      }
 
       return {
         success: true,
@@ -243,7 +266,14 @@ export const getCurrentSupabaseUser = async () => {
     try {
       const { data: userRow } = await client.from('users').select('*').eq('id', authUser.id).maybeSingle();
       if (userRow) profile = userRow;
-    } catch (e) {}
+    } catch {}
+
+    if (!profile && authUser.email) {
+      try {
+        const { data: userRowEmail } = await client.from('users').select('*').eq('email', authUser.email).maybeSingle();
+        if (userRowEmail) profile = userRowEmail;
+      } catch {}
+    }
 
     return {
       id: authUser.id,

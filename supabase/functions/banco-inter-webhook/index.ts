@@ -17,6 +17,17 @@ serve(async (req) => {
   }
 
   try {
+    const webhookSecret = Deno.env.get("BANCO_INTER_WEBHOOK_SECRET");
+    if (webhookSecret) {
+      const providedSecret = req.headers.get("x-webhook-secret") || "";
+      if (providedSecret !== webhookSecret) {
+        return new Response(JSON.stringify({ error: "Não autorizado." }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          status: 401,
+        });
+      }
+    }
+
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     const supabase = createClient(supabaseUrl, supabaseKey);
@@ -32,25 +43,25 @@ serve(async (req) => {
       const txid = item.txid;
       const valor = parseFloat(item.valor);
 
-      if (!txid) continue;
+      if (!txid || !Number.isFinite(valor) || valor <= 0) continue;
 
       console.log(`Processando baixa PIX TxID: ${txid} | Valor: R$ ${valor}`);
 
       // 1. Verificar se é uma Recarga de Carteira
       if (txid.startsWith("REC")) {
-        // Gravar no histórico de transações da carteira do revendedor
-        await supabase.from("wallet_transactions").insert({
+        await supabase.from("wallet_transactions").upsert({
+          id: `WTX-${txid}`,
           txid: txid,
+          reseller_email: item.reseller_email || "",
           amount: valor,
           type: "credit",
           description: `Recarga PIX Inter PJ #${txid}`,
           created_at: item.horario || new Date().toISOString()
-        });
+        }, { onConflict: "id" });
       }
 
       // 2. Verificar se é Pagamento de Pedido
       if (txid.startsWith("PED") || txid.startsWith("ORD")) {
-        // Atualizar pedido para "pagamento_confirmado" na linha de produção
         await supabase
           .from("orders")
           .update({

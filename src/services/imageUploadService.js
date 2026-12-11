@@ -4,27 +4,22 @@
  */
 
 import { compressImageToWebp } from '../utils/imageCompressor';
+import { getAuthHeaders } from '../lib/supabase';
 
 export async function uploadProductImage(file, options = {}) {
   try {
     // 1. Comprimir imagem no cliente para WebP (~100KB)
     const compressed = await compressImageToWebp(file, options);
 
-    // 2. Determinar endpoint (localhost ou produção)
-    const endpoint = (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'))
-      ? 'https://smd-drop.vercel.app/api/storage/upload-image'
-      : '/api/storage/upload-image';
-
-    // 3. Enviar para a API de armazenamento
-    const res = await fetch(endpoint, {
+    // 2. Enviar para a API de armazenamento autenticada
+    const headers = await getAuthHeaders({ 'Content-Type': 'application/json' });
+    const res = await fetch('/api/storage/upload-image', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
+      headers,
       body: JSON.stringify({
         fileBase64: compressed.base64,
         fileName: compressed.fileName,
-        bucket: options.bucket || 'produtos'
+        bucket: options.bucket || 'product-images'
       })
     });
 

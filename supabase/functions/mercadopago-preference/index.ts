@@ -14,17 +14,37 @@ serve(async (req) => {
   }
 
   try {
-    const mpAccessToken = Deno.env.get("MERCADO_PAGO_ACCESS_TOKEN");
-    const body = await req.json();
+    const authHeader = req.headers.get("authorization") || "";
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    if (!authHeader.startsWith("Bearer ") || !supabaseUrl || !supabaseAnonKey) {
+      return new Response(
+        JSON.stringify({ error: "Autenticação obrigatória." }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 401 }
+      );
+    }
 
-    const token = body.accessToken || mpAccessToken;
+    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: { apikey: supabaseAnonKey, Authorization: authHeader },
+    });
+    if (!userRes.ok) {
+      return new Response(
+        JSON.stringify({ error: "Sessão inválida." }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 401 }
+      );
+    }
+
+    const token = Deno.env.get("MERCADO_PAGO_ACCESS_TOKEN") || Deno.env.get("MERCADOPAGO_ACCESS_TOKEN");
+    const body = await req.json();
 
     if (!token) {
       return new Response(
         JSON.stringify({ error: "Access Token do Mercado Pago não configurado." }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 400 }
+        { headers: { ...corsHeaders, "Content-Type": "application/json" }, status: 500 }
       );
     }
+
+    const { accessToken: _ignored, ...safeBody } = body || {};
 
     const mpResponse = await fetch("https://api.mercadopago.com/checkout/preferences", {
       method: "POST",
@@ -32,7 +52,7 @@ serve(async (req) => {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(safeBody),
     });
 
     const data = await mpResponse.json();

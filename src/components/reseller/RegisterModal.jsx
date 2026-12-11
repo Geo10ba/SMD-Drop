@@ -83,7 +83,7 @@ export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpe
     setDocumentNumber(value);
   };
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
 
@@ -92,16 +92,26 @@ export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpe
       return;
     }
 
-    if (!password) {
-      setErrorMessage('Por favor, informe sua senha.');
+    if (!password || password.length < 6) {
+      setErrorMessage('Por favor, informe sua senha (mínimo 6 caracteres).');
       return;
     }
 
-    loginAsReseller(email.trim().toLowerCase(), email.split('@')[0]);
-    onClose();
+    setIsSubmitting(true);
+    try {
+      const success = await loginAsReseller(email.trim().toLowerCase(), password);
+      if (success) {
+        setPassword('');
+        onClose();
+      } else {
+        setErrorMessage('E-mail ou senha incorretos. Verifique suas credenciais.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleRegisterSubmit = (e) => {
+  const handleRegisterSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
 
@@ -136,17 +146,25 @@ export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpe
       return;
     }
 
-    // Call Store Context Registration
-    const success = registerReseller({
-      storeName: storeName.trim(),
-      cnpj: documentNumber.trim(),
-      phone: whatsapp.trim(),
-      email: email.trim().toLowerCase(),
-      password
-    });
+    setIsSubmitting(true);
+    try {
+      const success = await registerReseller({
+        storeName: storeName.trim(),
+        cnpj: documentNumber.trim(),
+        phone: whatsapp.trim(),
+        email: email.trim().toLowerCase(),
+        password
+      });
 
-    if (success) {
-      onClose();
+      if (success) {
+        setPassword('');
+        setConfirmPassword('');
+        onClose();
+      } else {
+        setErrorMessage('Não foi possível concluir o cadastro. Verifique se o e-mail já está em uso.');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 

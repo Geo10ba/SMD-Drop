@@ -29,16 +29,18 @@ function apiDevMiddleware() {
             try {
               const parsedUrl = new URL(req.url, 'http://localhost');
               req.query = Object.fromEntries(parsedUrl.searchParams.entries());
-            } catch (e) {
+            } catch {
               req.query = {};
             }
 
-            // Se for endpoint do telegram em dev, repassa para a cloud Vercel para evitar bloqueios de rede local
-            if (urlPath.startsWith('/api/telegram/')) {
+            // Em dev local, executa diretamente os handlers em /api/* (ou encaminha para cloud se necessário)
+            if (urlPath.startsWith('/api/telegram/') && process.env.USE_CLOUD_TELEGRAM_PROXY === 'true') {
               try {
+                const headers = { 'Content-Type': 'application/json' };
+                if (req.headers.authorization) headers.Authorization = req.headers.authorization;
                 const cloudRes = await fetch(`https://smd-drop.vercel.app${urlPath}`, {
                   method: req.method,
-                  headers: { 'Content-Type': 'application/json' },
+                  headers,
                   body: req.method !== 'GET' ? JSON.stringify(body) : undefined
                 });
                 const cloudData = await cloudRes.json().catch(() => ({}));

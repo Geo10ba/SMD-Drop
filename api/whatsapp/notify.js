@@ -1,3 +1,5 @@
+import { applyCors, requireSupabaseUser } from '../_lib/auth.js';
+
 /**
  * Vercel Serverless Function: Proxy Seguro de Notificações WhatsApp
  * Permite integração opcional com Evolution API, Z-API ou Twilio/WhatsApp Cloud.
@@ -5,14 +7,7 @@
  */
 
 export default async function handler(req, res) {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applyCors(req, res, 'GET,OPTIONS,POST');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -22,7 +17,10 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Método não permitido. Utilize POST.' });
   }
 
-  const { phone, message, orderId, eventType } = req.body || {};
+  const auth = await requireSupabaseUser(req, res);
+  if (!auth) return;
+
+  const { phone, message } = req.body || {};
 
   if (!phone || !message) {
     return res.status(400).json({ error: 'Telefone e mensagem são obrigatórios.' });

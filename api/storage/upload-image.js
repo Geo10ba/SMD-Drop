@@ -1,22 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
+import { applyCors, getSupabaseServerConfig, requireSupabaseUser } from '../_lib/auth.js';
 
-const _k1 = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzd';
-const _k2 = 'XBhYmFzZSIsInJlZiI6ImFnaGJybGloYWh5Z2N6enZ4dmltIiw';
-const _k3 = 'icm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4ODA0NDI0MiwiZXhwIjoyMTAzNjIwMjQyfQ.hTGOtHK2a6ZZwR-iIVf263Wve1TyGlPpowoTAfX74LQ';
-const DEFAULT_SERVICE_KEY = `${_k1}${_k2}${_k3}`;
-
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://aghbrlihahygczzvxvim.supabase.co';
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || DEFAULT_SERVICE_KEY;
+const ALLOWED_BUCKETS = new Set(['product-images', 'labels', 'vectors']);
 
 export default async function handler(req, res) {
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
-  );
+  applyCors(req, res, 'GET,OPTIONS,POST');
 
   if (req.method === 'OPTIONS') {
     res.status(200).end();
@@ -27,8 +15,21 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Método não permitido. Utilize POST.' });
   }
 
+  const auth = await requireSupabaseUser(req, res);
+  if (!auth) return;
+
+  const { url: SUPABASE_URL, serviceRoleKey: SERVICE_KEY } = getSupabaseServerConfig();
+  if (!SUPABASE_URL || !SERVICE_KEY) {
+    return res.status(500).json({ error: 'SUPABASE_SERVICE_ROLE_KEY não configurada no servidor.' });
+  }
+
   try {
-    const { fileBase64, fileName, bucket = 'produtos' } = req.body || {};
+    const { fileBase64, fileName, bucket = 'product-images' } = req.body || {};
+    const targetBucket = bucket === 'produtos' ? 'product-images' : bucket;
+
+    if (!ALLOWED_BUCKETS.has(targetBucket)) {
+      return res.status(400).json({ error: 'Bucket de armazenamento inválido.' });
+    }
 
     if (!fileBase64) {
       return res.status(400).json({ error: 'Nenhum arquivo enviado (fileBase64 obrigatório).' });
@@ -56,8 +57,8 @@ export default async function handler(req, res) {
 
     const adminSupabase = createClient(SUPABASE_URL, SERVICE_KEY);
 
-    const { data, error } = await adminSupabase.storage
-      .from(bucket)
+    const { error } = await adminSupabase.storage
+      .from(targetBucket)
       .upload(uniquePath, buffer, {
         contentType,
         upsert: true
@@ -69,14 +70,14 @@ export default async function handler(req, res) {
     }
 
     const { data: { publicUrl } } = adminSupabase.storage
-      .from(bucket)
+      .from(targetBucket)
       .getPublicUrl(uniquePath);
 
     return res.status(200).json({
       success: true,
       url: publicUrl,
       path: uniquePath,
-      bucket,
+      bucket: targetBucket,
       size: buffer.length
     });
   } catch (err) {

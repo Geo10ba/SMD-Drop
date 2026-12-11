@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Calculator, 
@@ -28,23 +28,27 @@ import {
 } from '../../utils/channelPricing';
 
 export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }) => {
-  if (!isOpen || !product) return null;
-
   const cost = Number(
-    product.pricingType === 'custom_m2' 
-      ? (product.pricePerM2 || 180) 
-      : (product.wholesalePrice || 28)
+    product?.pricingType === 'custom_m2' 
+      ? (product?.pricePerM2 || 180) 
+      : (product?.wholesalePrice || 28)
   );
 
   const initialSalePrice = Number(
-    product.pricingType === 'custom_m2'
-      ? (product.suggestedPricePerM2 || 380)
-      : (product.suggestedRetailPrice || cost * 2.2)
+    product?.pricingType === 'custom_m2'
+      ? (product?.suggestedPricePerM2 || 380)
+      : (product?.suggestedRetailPrice || cost * 2.2)
   );
 
   const [channelId, setChannelId] = useState('ml_classic');
   const [salePrice, setSalePrice] = useState(initialSalePrice);
   const [monthlyVolume, setMonthlyVolume] = useState(30);
+
+  useEffect(() => {
+    if (isOpen && product) {
+      setSalePrice(initialSalePrice);
+    }
+  }, [isOpen, product?.id, initialSalePrice]);
 
   // Operational cost parameters (Default: Dropshipping SMD where factory covers packaging & MEI tax = 0)
   const [showAdvancedParams, setShowAdvancedParams] = useState(false);
@@ -93,6 +97,8 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
   };
 
   const channel = SALES_CHANNELS[channelId] || SALES_CHANNELS.ml_classic;
+
+  if (!isOpen || !product) return null;
 
   return createPortal(
     <div className="fixed inset-0 z-[9990] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">

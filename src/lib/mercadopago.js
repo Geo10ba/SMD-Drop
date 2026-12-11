@@ -1,18 +1,14 @@
+import { getAuthHeaders } from "./supabase";
+
 /**
  * Módulo Oficial de Integração Mercado Pago Checkout Pro & PIX
- * Permite pagamentos em até 12x no cartão, saldo Mercado Pago ou boleto com acréscimo de 5%.
+ * Todas as chamadas com Access Token ocorrem exclusivamente via Serverless Functions (/api/mercadopago/*).
  */
 
 const MP_CONFIG_KEY = "smddrop:mercadopago_config";
 
-const _mp1 = 'APP_USR-800526920174';
-const _mp2 = '1053-081521-0468bfddeb';
-const _mp3 = '86eb88b9f188cbf63ada1a-359822476';
-export const DEFAULT_MP_ACCESS_TOKEN = `${_mp1}${_mp2}${_mp3}`;
-
 export const defaultMercadoPagoConfig = {
-  accessToken: DEFAULT_MP_ACCESS_TOKEN,
-  publicKey: "APP_USR-3f850b72-b202-46d8-a8ee-4ace03c5effb",
+  publicKey: import.meta.env?.VITE_MERCADOPAGO_PUBLIC_KEY || "",
   isSandbox: false,
   enabled: true,
 };
@@ -24,7 +20,6 @@ export function getMercadoPagoConfig() {
     if (!raw) return defaultMercadoPagoConfig;
     const parsed = JSON.parse(raw);
     return {
-      accessToken: typeof parsed.accessToken === "string" ? parsed.accessToken.trim() : defaultMercadoPagoConfig.accessToken,
       publicKey: typeof parsed.publicKey === "string" && parsed.publicKey.trim() ? parsed.publicKey.trim() : defaultMercadoPagoConfig.publicKey,
       isSandbox: typeof parsed.isSandbox === "boolean" ? parsed.isSandbox : defaultMercadoPagoConfig.isSandbox,
       enabled: typeof parsed.enabled === "boolean" ? parsed.enabled : defaultMercadoPagoConfig.enabled,
@@ -37,159 +32,76 @@ export function getMercadoPagoConfig() {
 export function saveMercadoPagoConfig(config) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(MP_CONFIG_KEY, JSON.stringify(config));
+    const safeConfig = {
+      publicKey: typeof config?.publicKey === "string" ? config.publicKey.trim() : "",
+      isSandbox: Boolean(config?.isSandbox),
+      enabled: config?.enabled ?? true,
+    };
+    window.localStorage.setItem(MP_CONFIG_KEY, JSON.stringify(safeConfig));
   } catch (err) {
     console.error("Erro ao salvar configuração do Mercado Pago:", err);
   }
 }
 
 /**
- * Função utilitária para contornar restrições de CORS em requisições de teste no frontend
+ * Valida o Access Token configurado no servidor via Serverless Function (Admin)
  */
-async function fetchWithCorsFallback(url, options) {
+export async function testMercadoPagoToken() {
   try {
-    const res = await fetch(url, options);
-    return res;
-  } catch (err) {
-    try {
-      const proxyUrl = `https://corsproxy.io/?${encodeURIComponent(url)}`;
-      const proxyRes = await fetch(proxyUrl, options);
-      return proxyRes;
-    } catch {
-      throw err;
-    }
-  }
-}
-
-/**
- * Valida o Access Token diretamente nos servidores do Mercado Pago
- */
-export async function testMercadoPagoToken(tokenOverride) {
-  const config = getMercadoPagoConfig();
-  const token = (tokenOverride !== undefined ? tokenOverride : config.accessToken || "").trim();
-
-  if (!token) {
-    return { 
-      success: false, 
-      error: "Nenhum Access Token informado. Obtenha seu token no portal Mercado Pago Developers." 
-    };
-  }
-
-  try {
-    const res = await fetchWithCorsFallback("https://api.mercadopago.com/users/me", {
+    const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+    const res = await fetch("/api/mercadopago/check-payment?test=1", {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
+      headers,
     });
 
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
 
-    if (!res.ok) {
+    if (!res.ok || !data.success) {
       return {
         success: false,
-        error: data.message || `Erro ${res.status}: Credencial não autorizada pelo Mercado Pago.`,
+        error: data.error || `Erro ${res.status}: Credencial não autorizada pelo Mercado Pago.`,
       };
     }
 
     return {
       success: true,
-      nickname: data.nickname || data.first_name || "Conta Mercado Pago",
+      nickname: data.nickname || "Conta Mercado Pago",
       email: data.email || "",
-      siteId: data.site_id || "MLB",
+      siteId: data.siteId || "MLB",
       id: data.id,
-      message: `✅ Conectado com sucesso à conta Mercado Pago (${data.nickname || data.email})!`
+      message: data.message || `Conectado com sucesso à conta Mercado Pago (${data.nickname || data.email})!`,
     };
   } catch (err) {
     return {
       success: false,
-      error: `Falha na conexão com os servidores do Mercado Pago: ${err.message}`,
+      error: `Falha na conexão com o servidor Mercado Pago: ${err.message}`,
     };
   }
 }
 
 /**
- * Cria uma Preferência Real de Checkout Pro no Mercado Pago
+ * Cria uma Preferência Real de Checkout Pro no Mercado Pago via servidor
  */
 export async function createMercadoPagoPreference(payload) {
-  const config = getMercadoPagoConfig();
-  const token = (config.accessToken || "").trim();
-
-  // 1. Tentar Endpoint Seguro de Servidor (se houver backend ativo)
   try {
+    const headers = await getAuthHeaders({ "Content-Type": "application/json" });
     const res = await fetch("/api/mercadopago/create-preference", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
     });
 
-    if (res.ok) {
-      const data = await res.json();
-      return {
-        success: true,
-        initPoint: data.initPoint,
-        id: data.id,
-      };
-    }
-  } catch {
-    // Prossegue com a API oficial direta
-  }
+    const data = await res.json().catch(() => ({}));
 
-  // 2. Se não houver token configurado
-  if (!token) {
-    return {
-      success: false,
-      error: "O Access Token do Mercado Pago não foi configurado pela administração da fábrica. Acesse o Painel da Fábrica > Configurações para preencher.",
-    };
-  }
-
-  // 3. Montar payload no formato oficial exigido pelo Mercado Pago
-  const currentOrigin = typeof window !== "undefined" ? window.location.origin : "http://localhost:5173";
-  const items = (payload.items || []).map((it, idx) => ({
-    id: String(it.id || `item-${idx}`),
-    title: String(it.title || "Produto SMD Drop"),
-    quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
-    unit_price: Number(Number(it.unit_price).toFixed(2)),
-    currency_id: "BRL",
-  }));
-
-  const mpBody = {
-    items,
-    payer: {
-      name: payload.payer?.name || "Revendedor SMD Drop",
-      email: payload.payer?.email || "revendedor@smddrop.com.br",
-    },
-    back_urls: {
-      success: `${currentOrigin}/#pedidos`,
-      pending: `${currentOrigin}/#pedidos`,
-      failure: `${currentOrigin}/#carrinho`,
-    },
-    auto_return: "approved",
-    external_reference: payload.external_reference || `ORD-MP-${Date.now()}`,
-    statement_descriptor: "SMD DROP LASER",
-  };
-
-  try {
-    const response = await fetchWithCorsFallback("https://api.mercadopago.com/checkout/preferences", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(mpBody),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
+    if (!res.ok || !data.success) {
       return {
         success: false,
-        error: data.message || (data.cause && data.cause[0]?.description) || "Falha ao gerar checkout no Mercado Pago.",
+        error: data.error || "Falha ao gerar checkout no Mercado Pago.",
       };
     }
 
-    const redirectUrl = config.isSandbox && data.sandbox_init_point ? data.sandbox_init_point : data.init_point;
+    const config = getMercadoPagoConfig();
+    const redirectUrl = config.isSandbox && data.sandboxInitPoint ? data.sandboxInitPoint : data.initPoint;
 
     return {
       success: true,
@@ -199,87 +111,38 @@ export async function createMercadoPagoPreference(payload) {
   } catch (err) {
     return {
       success: false,
-      error: `Erro ao comunicar com a API do Mercado Pago: ${err.message}`,
+      error: `Erro ao comunicar com o servidor de pagamentos: ${err.message}`,
     };
   }
 }
 
 /**
- * Cria cobrança instantânea PIX via API do Mercado Pago
+ * Cria cobrança instantânea PIX via servidor (/api/mercadopago/create-pix)
  */
 export async function createMercadoPagoPixPayment(payload) {
-  // 1. Tentar Endpoint Serverless Seguro primeiro
   try {
+    const headers = await getAuthHeaders({ "Content-Type": "application/json" });
     const res = await fetch("/api/mercadopago/create-pix", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
     });
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success && data.paymentId) {
-        return {
-          success: true,
-          paymentId: data.paymentId,
-          status: data.status,
-          qrCode: data.qrCode || "",
-          qrCodeBase64: data.qrCodeBase64 || null,
-        };
-      }
-    }
-  } catch {
-    // Prossegue para chamada direta com token
-  }
+    const data = await res.json().catch(() => ({}));
 
-  const config = getMercadoPagoConfig();
-  const token = (config.accessToken || DEFAULT_MP_ACCESS_TOKEN).trim();
-
-  if (!token) {
-    return {
-      success: false,
-      error: "Access Token do Mercado Pago não configurado.",
-    };
-  }
-
-  try {
-    const response = await fetchWithCorsFallback("https://api.mercadopago.com/v1/payments", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        "X-Idempotency-Key": `PIX-${Date.now()}-${Math.random()}`,
-      },
-      body: JSON.stringify({
-        transaction_amount: Number(Number(payload.transaction_amount || 0).toFixed(2)),
-        description: payload.description || "Pagamento SMD Drop",
-        payment_method_id: "pix",
-        external_reference: payload.external_reference || `ORD-MP-${Date.now()}`,
-        payer: {
-          email: payload.payer?.email || "revendedor@smddrop.com.br",
-          first_name: payload.payer?.first_name || "Revendedor",
-          last_name: payload.payer?.last_name || "SMD Drop",
-        },
-      }),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
+    if (!res.ok || !data.success || !data.paymentId) {
       return {
         success: false,
-        error: data.message || "Erro ao gerar PIX no Mercado Pago.",
+        error: data.error || "Erro ao gerar PIX no Mercado Pago.",
       };
     }
 
-    const txData = data.point_of_interaction?.transaction_data;
-
     return {
       success: true,
-      paymentId: data.id,
+      paymentId: data.paymentId,
       status: data.status,
-      qrCode: txData?.qr_code || "",
-      qrCodeBase64: txData?.qr_code_base64 || null,
+      qrCode: data.qrCode || "",
+      qrCodeBase64: data.qrCodeBase64 || null,
     };
   } catch (err) {
     return {
@@ -290,79 +153,42 @@ export async function createMercadoPagoPixPayment(payload) {
 }
 
 /**
- * Consulta o status em tempo real de um pagamento no Mercado Pago (Baixa Automática)
+ * Consulta o status em tempo real de um pagamento no Mercado Pago via servidor
  * @param {string|number} paymentId ID do pagamento retornado na criação
  */
 export async function checkMercadoPagoPaymentStatus(paymentId) {
   if (!paymentId) return { success: false, status: "pending" };
 
-  // 1. Tentar Endpoint Serverless Seguro primeiro
   try {
-    const res = await fetch(`/api/mercadopago/check-payment?id=${paymentId}`, {
+    const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+    const res = await fetch(`/api/mercadopago/check-payment?id=${encodeURIComponent(paymentId)}`, {
       method: "GET",
-      headers: { "Content-Type": "application/json" }
+      headers,
     });
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data.success) {
-        return {
-          success: true,
-          status: data.status,
-          isApproved: data.isApproved || data.status === "approved",
-          dateApproved: data.dateApproved,
-          amount: data.amount,
-          paymentId: data.paymentId,
-        };
-      }
-    }
-  } catch {
-    // Prossegue para chamada direta com token
-  }
+    const data = await res.json().catch(() => ({}));
 
-  const config = getMercadoPagoConfig();
-  const token = (config.accessToken || DEFAULT_MP_ACCESS_TOKEN).trim();
-
-  if (!token) {
-    return {
-      success: false,
-      status: "pending",
-      error: "Access Token do Mercado Pago não configurado."
-    };
-  }
-
-  try {
-    const response = await fetchWithCorsFallback(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
+    if (!res.ok || !data.success) {
       return {
         success: false,
         status: "pending",
-        error: data.message || "Falha ao consultar pagamento no Mercado Pago."
+        error: data.error || "Falha ao consultar pagamento no Mercado Pago.",
       };
     }
 
     return {
       success: true,
-      status: data.status, // "approved" | "pending" | "in_process" | "rejected" | "cancelled"
-      isApproved: data.status === "approved",
-      dateApproved: data.date_approved,
-      amount: data.transaction_amount,
-      paymentId: data.id,
+      status: data.status,
+      isApproved: data.isApproved || data.status === "approved",
+      dateApproved: data.dateApproved,
+      amount: data.amount,
+      paymentId: data.paymentId,
     };
   } catch (err) {
     return {
       success: false,
       status: "pending",
-      error: err.message
+      error: err.message,
     };
   }
 }

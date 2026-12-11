@@ -1,31 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { Navbar } from './components/Navbar';
 import { ResellerCatalog } from './components/reseller/ResellerCatalog';
-import { CartDrawer } from './components/reseller/CartDrawer';
-import { CheckoutModal } from './components/reseller/CheckoutModal';
-import { ResellerOrdersModal } from './components/reseller/ResellerOrdersModal';
-import { FaqModal } from './components/reseller/FaqModal';
-import { MagicImportModal } from './components/reseller/MagicImportModal';
-import { TrackingModal } from './components/TrackingModal';
-import { FactoryDashboard } from './components/factory/FactoryDashboard';
-import { FulfillmentCenter } from './components/factory/FulfillmentCenter';
-import { NewProductModal } from './components/factory/NewProductModal';
-import { AdminLoginModal } from './components/factory/AdminLoginModal';
 import { Footer } from './components/Footer';
-import { CustomSizeCalculator } from './components/reseller/CustomSizeCalculator';
-import { RegisterModal } from './components/reseller/RegisterModal';
-import { LegalModal } from './components/LegalModal';
-import { SmdAssistantChat } from './components/assistant/SmdAssistantChat';
 import { PwaInstallPrompt } from './components/common/PwaInstallPrompt';
 import { Breadcrumb } from './components/common/Breadcrumb';
-import { ResellerWalletModal } from './components/reseller/ResellerWalletModal';
-import { FinancialStatementModal } from './components/reseller/FinancialStatementModal';
 import { 
   parseHashRoute, 
   resolveFactoryTab, 
   sampleM2CalculatorProduct 
 } from './utils/routeNavigation';
+
+const CartDrawer = lazy(() => import('./components/reseller/CartDrawer').then((m) => ({ default: m.CartDrawer })));
+const CheckoutModal = lazy(() => import('./components/reseller/CheckoutModal').then((m) => ({ default: m.CheckoutModal })));
+const ResellerOrdersModal = lazy(() => import('./components/reseller/ResellerOrdersModal').then((m) => ({ default: m.ResellerOrdersModal })));
+const FaqModal = lazy(() => import('./components/reseller/FaqModal').then((m) => ({ default: m.FaqModal })));
+const MagicImportModal = lazy(() => import('./components/reseller/MagicImportModal').then((m) => ({ default: m.MagicImportModal })));
+const TrackingModal = lazy(() => import('./components/TrackingModal').then((m) => ({ default: m.TrackingModal })));
+const FactoryDashboard = lazy(() => import('./components/factory/FactoryDashboard').then((m) => ({ default: m.FactoryDashboard })));
+const FulfillmentCenter = lazy(() => import('./components/factory/FulfillmentCenter').then((m) => ({ default: m.FulfillmentCenter })));
+const NewProductModal = lazy(() => import('./components/factory/NewProductModal').then((m) => ({ default: m.NewProductModal })));
+const AdminLoginModal = lazy(() => import('./components/factory/AdminLoginModal').then((m) => ({ default: m.AdminLoginModal })));
+const CustomSizeCalculator = lazy(() => import('./components/reseller/CustomSizeCalculator').then((m) => ({ default: m.CustomSizeCalculator })));
+const RegisterModal = lazy(() => import('./components/reseller/RegisterModal').then((m) => ({ default: m.RegisterModal })));
+const LegalModal = lazy(() => import('./components/LegalModal').then((m) => ({ default: m.LegalModal })));
+const SmdAssistantChat = lazy(() => import('./components/assistant/SmdAssistantChat').then((m) => ({ default: m.SmdAssistantChat })));
+const ResellerWalletModal = lazy(() => import('./components/reseller/ResellerWalletModal').then((m) => ({ default: m.ResellerWalletModal })));
+const FinancialStatementModal = lazy(() => import('./components/reseller/FinancialStatementModal').then((m) => ({ default: m.FinancialStatementModal })));
 
 function MainApp() {
   const { 
@@ -265,7 +266,7 @@ function MainApp() {
         />
 
         {viewMode === 'factory' && isAdmin ? (
-          <>
+          <Suspense fallback={<div className="py-12 text-center text-sm text-[var(--text-muted)]">Carregando Painel Fabril...</div>}>
             {isFulfillmentOpen ? (
               <div className="space-y-4">
                 <button
@@ -284,7 +285,7 @@ function MainApp() {
                 onOpenNewProduct={() => setIsNewProductOpen(true)}
               />
             )}
-          </>
+          </Suspense>
         ) : (
           <ResellerCatalog 
             onOpenCart={() => setIsCartOpen(true)} 
@@ -300,93 +301,95 @@ function MainApp() {
         onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
       />
 
-      {/* Drawers & Modals */}
-      <CartDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        onProceedToCheckout={() => setIsCheckoutOpen(true)}
-      />
-
-      <CheckoutModal
-        isOpen={isCheckoutOpen}
-        onClose={() => setIsCheckoutOpen(false)}
-        onOpenWallet={() => setIsWalletOpen(true)}
-      />
-
-      <ResellerOrdersModal
-        isOpen={isResellerOrdersOpen}
-        onClose={() => setIsResellerOrdersOpen(false)}
-      />
-
-      <FaqModal
-        isOpen={isFaqOpen}
-        onClose={() => setIsFaqOpen(false)}
-      />
-
-      <TrackingModal
-        isOpen={isTrackingOpen}
-        onClose={() => setIsTrackingOpen(false)}
-      />
-
-      <NewProductModal
-        isOpen={isNewProductOpen}
-        onClose={() => setIsNewProductOpen(false)}
-      />
-
-      <AdminLoginModal
-        isOpen={isAdminLoginOpen}
-        onClose={() => setIsAdminLoginOpen(false)}
-        onOpenRegister={() => handleOpenAuth('register')}
-      />
-
-      <MagicImportModal
-        isOpen={isMagicImportOpen}
-        initialData={magicImportInitialData}
-        onClose={closeMagicImport}
-      />
-
-      <RegisterModal
-        isOpen={isRegisterOpen}
-        initialMode={authMode}
-        onClose={() => setIsRegisterOpen(false)}
-        onOpenLegalModal={(type) => setLegalModalType(type)}
-      />
-
-      <LegalModal
-        isOpen={Boolean(legalModalType)}
-        mode={legalModalType || 'terms'}
-        onClose={() => {
-          setLegalModalType(null);
-          if (window.location.hash === '#termos' || window.location.hash === '#privacidade' || window.location.hash === '#termos-de-uso' || window.location.hash === '#lgpd') {
-            window.location.hash = '#catalogo';
-          }
-        }}
-      />
-
-      {m2CalculatorProduct && (
-        <CustomSizeCalculator
-          product={m2CalculatorProduct}
-          onClose={() => setM2CalculatorProduct(null)}
+      {/* Drawers & Modals (Code-Split) */}
+      <Suspense fallback={null}>
+        <CartDrawer
+          isOpen={isCartOpen}
+          onClose={() => setIsCartOpen(false)}
+          onProceedToCheckout={() => setIsCheckoutOpen(true)}
         />
-      )}
 
-      {/* Reseller Prepaid Wallet Modal */}
-      <ResellerWalletModal
-        isOpen={isWalletOpen}
-        onClose={() => setIsWalletOpen(false)}
-      />
+        <CheckoutModal
+          isOpen={isCheckoutOpen}
+          onClose={() => setIsCheckoutOpen(false)}
+          onOpenWallet={() => setIsWalletOpen(true)}
+        />
 
-      {/* Financial Statement & Net Profit Modal */}
-      <FinancialStatementModal
-        isOpen={isFinancialOpen}
-        onClose={() => setIsFinancialOpen(false)}
-      />
+        <ResellerOrdersModal
+          isOpen={isResellerOrdersOpen}
+          onClose={() => setIsResellerOrdersOpen(false)}
+        />
 
-      {/* PWA Mobile & Desktop Install Prompt */}
-      <PwaInstallPrompt />
+        <FaqModal
+          isOpen={isFaqOpen}
+          onClose={() => setIsFaqOpen(false)}
+        />
 
-      {/* Floating Virtual Assistant */}
-      <SmdAssistantChat />
+        <TrackingModal
+          isOpen={isTrackingOpen}
+          onClose={() => setIsTrackingOpen(false)}
+        />
+
+        <NewProductModal
+          isOpen={isNewProductOpen}
+          onClose={() => setIsNewProductOpen(false)}
+        />
+
+        <AdminLoginModal
+          isOpen={isAdminLoginOpen}
+          onClose={() => setIsAdminLoginOpen(false)}
+          onOpenRegister={() => handleOpenAuth('register')}
+        />
+
+        <MagicImportModal
+          isOpen={isMagicImportOpen}
+          initialData={magicImportInitialData}
+          onClose={closeMagicImport}
+        />
+
+        <RegisterModal
+          isOpen={isRegisterOpen}
+          initialMode={authMode}
+          onClose={() => setIsRegisterOpen(false)}
+          onOpenLegalModal={(type) => setLegalModalType(type)}
+        />
+
+        <LegalModal
+          isOpen={Boolean(legalModalType)}
+          mode={legalModalType || 'terms'}
+          onClose={() => {
+            setLegalModalType(null);
+            if (window.location.hash === '#termos' || window.location.hash === '#privacidade' || window.location.hash === '#termos-de-uso' || window.location.hash === '#lgpd') {
+              window.location.hash = '#catalogo';
+            }
+          }}
+        />
+
+        {m2CalculatorProduct && (
+          <CustomSizeCalculator
+            product={m2CalculatorProduct}
+            onClose={() => setM2CalculatorProduct(null)}
+          />
+        )}
+
+        {/* Reseller Prepaid Wallet Modal */}
+        <ResellerWalletModal
+          isOpen={isWalletOpen}
+          onClose={() => setIsWalletOpen(false)}
+        />
+
+        {/* Financial Statement & Net Profit Modal */}
+        <FinancialStatementModal
+          isOpen={isFinancialOpen}
+          onClose={() => setIsFinancialOpen(false)}
+        />
+
+        {/* PWA Mobile & Desktop Install Prompt */}
+        <PwaInstallPrompt />
+
+        {/* Floating Virtual Assistant */}
+        <SmdAssistantChat />
+      </Suspense>
     </div>
   );
 }

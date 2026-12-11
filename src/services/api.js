@@ -1,36 +1,32 @@
-import { getSupabaseClient } from '../lib/supabase';
+import { getSupabaseClient, signInWithSupabase, signUpWithSupabase } from '../lib/supabase';
 
 export const apiService = {
   // --- USUÁRIOS & AUTENTICAÇÃO ---
   async loginUser(email, password) {
-    const client = getSupabaseClient();
-    if (client) {
-      const { data, error } = await client
-        .from('users')
-        .select('*')
-        .eq('email', email)
-        .single();
-
-      if (error || !data) {
-        throw new Error(error?.message || 'Usuário não encontrado');
-      }
-      return data;
+    if (!email || !password) {
+      throw new Error('E-mail e senha são obrigatórios.');
     }
-    return { success: true, email };
+    const res = await signInWithSupabase({ email, password });
+    if (!res.success || !res.user) {
+      throw new Error(res.error || 'E-mail ou senha inválidos.');
+    }
+    return res.user;
   },
 
   async registerUser(userData) {
-    const client = getSupabaseClient();
-    if (client) {
-      const { data, error } = await client
-        .from('users')
-        .insert([userData])
-        .select();
-
-      if (error) throw error;
-      return data[0];
+    const res = await signUpWithSupabase({
+      email: userData.email,
+      password: userData.password,
+      metadata: {
+        storeName: userData.name || userData.storeName,
+        phone: userData.phone,
+        cnpj: userData.cnpj
+      }
+    });
+    if (!res.success) {
+      throw new Error(res.error || 'Falha ao registrar usuário.');
     }
-    return { success: true, data: userData };
+    return res.user;
   },
 
   // --- CATÁLOGO & PRODUTOS ---
