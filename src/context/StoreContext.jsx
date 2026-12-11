@@ -1271,6 +1271,9 @@ export const StoreProvider = ({ children }) => {
         const cloudUser = await getCurrentSupabaseUser();
         if (cloudUser) {
           setCurrentUserState(cloudUser);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('smd_current_user', JSON.stringify(cloudUser));
+          }
           if (typeof cloudUser.walletBalance === 'number') {
             setWalletBalanceState(cloudUser.walletBalance);
             if (typeof window !== 'undefined') {
@@ -1294,6 +1297,15 @@ export const StoreProvider = ({ children }) => {
             setWalletTransactionsState(normalizedTx);
             if (typeof window !== 'undefined') {
               localStorage.setItem('smd_wallet_transactions', JSON.stringify(normalizedTx));
+            }
+          }
+        } else {
+          // Limpa sessão antiga/local sem JWT válido para não operar bloqueado pelo RLS
+          const { data: { session } } = await client.auth.getSession();
+          if (!session) {
+            setCurrentUserState(null);
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('smd_current_user');
             }
           }
         }
@@ -1405,8 +1417,11 @@ export const StoreProvider = ({ children }) => {
           if (typeof window !== 'undefined') localStorage.setItem('smd_materials', JSON.stringify(normalizedMats));
         }
 
-        // 6. Fetch Users from Supabase
-        const { data: dbUsers, error: usrErr } = await client.from('users').select('*');
+        // 6. Fetch Users from Supabase (ordenados do mais recente para o mais antigo)
+        const { data: dbUsers, error: usrErr } = await client
+          .from('users')
+          .select('*')
+          .order('created_at', { ascending: false });
         if (!usrErr && dbUsers && dbUsers.length > 0) {
           const normalizedUsers = dbUsers.map((u) => ({
             id: u.id,
@@ -1493,7 +1508,7 @@ export const StoreProvider = ({ children }) => {
         if (typeof unsubscribeRealtime === 'function') unsubscribeRealtime();
       };
     }
-  }, []);
+  }, [currentUser?.id]);
 
   // Migração e Tradução Automática no carregamento (Sem ação manual do usuário)
   useEffect(() => {
