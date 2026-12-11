@@ -17,8 +17,8 @@ export const getSupabaseCredentials = () => {
     }
   }
 
-  const envUrl = import.meta.env?.VITE_SUPABASE_URL;
-  const envKey = import.meta.env?.VITE_SUPABASE_ANON_KEY;
+  const envUrl = import.meta.env?.VITE_SUPABASE_URL || import.meta.env?.NEXT_PUBLIC_SUPABASE_URL;
+  const envKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || import.meta.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   const isValidUrl = (u) => u && typeof u === 'string' && u.startsWith('https://') && u.includes('.supabase.');
   const isValidKey = (k) => k && typeof k === 'string' && k.length > 30 && !k.includes('sua_anon_key') && !k.includes('1740216255');
