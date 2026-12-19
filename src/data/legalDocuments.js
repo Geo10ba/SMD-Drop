@@ -160,6 +160,6 @@ O Revendedor e qualquer titular cujos dados sejam tratados pela SMD Drop podem e
 8.1. Em observância ao Artigo 41 da Lei nº 13.709/2018, a SMD Drop mantém um canal exclusivo para receber comunicações e solicitações dos titulares de dados e da Autoridade Nacional de Proteção de Dados (ANPD).
 * **Encarregado pelo Tratamento de Dados (DPO):** Comitê de Governança e Privacidade SMD Drop
 * **E-mail de Contato Exclusivo:** \`privacidade@smddrop.com.br\`
-* **Canal de Atendimento Operacional:** WhatsApp Oficial da Fábrica: \`(11) 98765-4321\`
-* **Endereço para Notificações Físicas:** Av. Industrial Fabril, 1500 - Galpão 4 - São Paulo/SP - CEP 01000-000
+* **Canal de Atendimento Operacional:** Portal de Suporte da Fábrica (aba Ajuda / Pedidos)
+* **Foro / Sede Operacional:** Conforme cadastro empresarial vigente nas Configurações da Fábrica
 `;

@@ -93,4 +93,15 @@ describe('channelPricing - Motor de Precificação e Taxas de Marketplace', () =
     });
     expect(dre.netProfit).toBeCloseTo(0, 0);
   });
+
+  it('deve abater frete adicional informado pelo revendedor no cálculo de lucro e break-even', () => {
+    const res = calculateRealProfit({
+      wholesaleCost: 40.00,
+      salePrice: 120.00,
+      channelId: 'direct_sale',
+      extraShippingCost: 22.50
+    });
+    expect(res.extraShippingCost).toBe(22.50);
+    expect(res.netProfit).toBeCloseTo(120 - 40 - 22.5 - (120 * 0.0399), 2);
+  });
 });

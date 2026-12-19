@@ -29,6 +29,7 @@ export const Navbar = ({
   onOpenResellerOrders, 
   onOpenTracking, 
   onOpenFaq, 
+  onOpenHowItWorks,
   onOpenAdminLogin, 
   onOpenCalculator, 
   onOpenRegister,
@@ -157,6 +158,25 @@ export const Navbar = ({
           {/* Reseller Orders & Navigation Buttons */}
           {viewMode === 'reseller' && (
             <>
+              <button
+                onClick={onOpenTracking}
+                className="btn-secondary text-xs py-1.5 px-2 flex items-center gap-1 shrink-0 sm:hidden"
+                title="Rastrear Pedido"
+              >
+                <Truck size={15} className="text-amber-500 shrink-0" />
+              </button>
+
+              {onOpenHowItWorks && (
+                <button
+                  onClick={onOpenHowItWorks}
+                  className="btn-secondary text-xs py-1.5 px-2 flex items-center gap-1 shrink-0"
+                  title="Como Funciona & Prazos"
+                >
+                  <Sparkles size={14} className="text-amber-500 shrink-0" />
+                  <span className="hidden lg:inline">Como Funciona</span>
+                </button>
+              )}
+
               <button
                 onClick={onOpenFaq}
                 className="btn-secondary text-xs py-1.5 px-2 flex items-center gap-1 shrink-0"

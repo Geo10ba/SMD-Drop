@@ -1,55 +1,74 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Truck, CheckCircle2, Clock, PackageCheck, MapPin, Search, ArrowRight, ShieldCheck } from 'lucide-react';
+import { Truck, CheckCircle2, Search, PackageSearch, AlertCircle } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 
 export const TrackingModal = ({ isOpen, onClose, initialTrackingCode = '' }) => {
   const { orders } = useStore();
   const [searchCode, setSearchCode] = useState(initialTrackingCode || '');
+  const [submittedCode, setSubmittedCode] = useState(initialTrackingCode || '');
 
   useEffect(() => {
-    if (initialTrackingCode) {
-      setSearchCode(initialTrackingCode);
+    if (isOpen) {
+      setSearchCode(initialTrackingCode || '');
+      setSubmittedCode(initialTrackingCode || '');
     }
-  }, [initialTrackingCode]);
+  }, [initialTrackingCode, isOpen]);
 
   if (!isOpen) return null;
 
-  // Find matching order or simulate tracking data
-  const matchedOrder = orders.find((o) => o.trackingCode?.toLowerCase() === searchCode.toLowerCase() || o.id.toLowerCase() === searchCode.toLowerCase());
+  const query = submittedCode.trim().toLowerCase();
+  const matchedOrder = query
+    ? (orders || []).find(
+        (o) =>
+          o.trackingCode?.toLowerCase() === query ||
+          String(o.id || '').toLowerCase() === query ||
+          String(o.id || '').toLowerCase() === `ord-${query}`
+      )
+    : null;
 
-  const trackingSteps = [
-    {
-      title: "Pedido Recebido na Fábrica",
-      description: "Pagamento do custo de atacado confirmado e fila de expedição iniciada.",
-      time: "28/08/2026 14:30",
-      completed: true
-    },
-    {
-      title: "Etiqueta Impressa & Separação de Material",
-      description: matchedOrder?.dispatchMode === 'marketplace_label' ? `Etiqueta ${matchedOrder.marketplace} impressa no formato térmico 10x15cm.` : "Conferência de embalagem neutra de envio direto.",
-      time: "28/08/2026 16:10",
-      completed: true
-    },
-    {
-      title: "Corte a Laser / Produção Sob Medida",
-      description: "Verificação dimensional e embalagem de proteção contra impactos.",
-      time: "29/08/2026 09:00",
-      completed: matchedOrder ? matchedOrder.status !== 'aguardando_impressao' : true
-    },
-    {
-      title: "Despachado no Ponto de Coleta / Correios",
-      description: "Pacote coletado e em trânsito para a entrega final.",
-      time: "29/08/2026 11:45",
-      completed: matchedOrder ? matchedOrder.status === 'despachado' || matchedOrder.status === 'entregue' : false
-    },
-    {
-      title: "Entregue ao Destinatário Final",
-      description: "Entregue com sucesso no endereço cadastrado.",
-      time: "Em andamento",
-      completed: matchedOrder ? matchedOrder.status === 'entregue' : false
-    }
-  ];
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    setSubmittedCode(searchCode.trim());
+  };
+
+  const trackingSteps = matchedOrder
+    ? [
+        {
+          title: 'Pedido Recebido na Fábrica',
+          description: 'Pagamento confirmado e pedido registrado na esteira fabril.',
+          time: matchedOrder.createdAt ? new Date(matchedOrder.createdAt).toLocaleString('pt-BR') : 'Registrado',
+          completed: true
+        },
+        {
+          title: 'Etiqueta & Separação de Material',
+          description:
+            matchedOrder.dispatchMode === 'marketplace_label'
+              ? `Etiqueta ${matchedOrder.marketplace || 'Marketplace'} vinculada para despacho neutro.`
+              : 'Conferência de embalagem neutra de envio direto.',
+          time: matchedOrder.status !== 'aguardando_impressao' ? 'Concluído' : 'Em fila',
+          completed: matchedOrder.status !== 'aguardando_impressao'
+        },
+        {
+          title: 'Corte a Laser / Produção Sob Medida',
+          description: 'Fabricação, conferência dimensional e embalagem anti-impacto.',
+          time: ['despachado', 'enviado', 'entregue'].includes(matchedOrder.status) ? 'Concluído' : 'Em andamento',
+          completed: ['corte_laser', 'em_producao', 'pronto_envio', 'despachado', 'enviado', 'entregue'].includes(matchedOrder.status)
+        },
+        {
+          title: 'Despachado na Transportadora / Correios',
+          description: 'Pacote coletado e em trânsito para o destino final.',
+          time: ['despachado', 'enviado', 'entregue'].includes(matchedOrder.status) ? 'Despachado' : 'Aguardando coleta',
+          completed: ['despachado', 'enviado', 'entregue'].includes(matchedOrder.status)
+        },
+        {
+          title: 'Entregue ao Destinatário Final',
+          description: 'Entrega final concluída.',
+          time: matchedOrder.status === 'entregue' ? 'Entregue' : 'Aguardando entrega',
+          completed: matchedOrder.status === 'entregue'
+        }
+      ]
+    : [];
 
   return createPortal(
     <div className="fixed inset-0 z-[9990] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
@@ -62,7 +81,7 @@ export const TrackingModal = ({ isOpen, onClose, initialTrackingCode = '' }) => 
             </div>
             <div>
               <span className="badge-gold uppercase tracking-wider text-[10px] mb-1 inline-block">
-                RASTREAMENTO DE DESPACHO AO VIVO
+                CONSULTA DE RASTREAMENTO
               </span>
               <h3 className="text-xl font-bold text-[var(--text-main)] font-['Outfit']">
                 Rastrear Pedido de Fábrica
@@ -76,53 +95,81 @@ export const TrackingModal = ({ isOpen, onClose, initialTrackingCode = '' }) => 
 
         {/* Search Bar */}
         <div className="space-y-6">
-          <div className="relative">
+          <form onSubmit={handleSearchSubmit} className="relative">
             <Search size={18} className="absolute left-3.5 top-3.5 text-[var(--text-muted)]" />
             <input
               type="text"
-              placeholder="Digite o código de rastreio ou número do pedido..."
+              placeholder="Digite o código de rastreio ou nº do pedido (ex: ORD-1234)..."
               value={searchCode}
               onChange={(e) => setSearchCode(e.target.value)}
               className="input-field pl-10 pr-24 py-2.5 font-mono font-bold text-xs"
             />
-            <button className="absolute right-2 top-2 btn-gold text-xs font-bold py-1 px-3">
+            <button type="submit" className="absolute right-2 top-2 btn-gold text-xs font-bold py-1 px-3">
               Buscar
             </button>
-          </div>
+          </form>
 
-          {/* Timeline Steps */}
-          <div className="space-y-6 relative before:absolute before:inset-0 before:left-3.5 before:w-0.5 before:bg-[var(--border-color)]">
-            {trackingSteps.map((step, idx) => (
-              <div key={idx} className="relative flex items-start gap-4 pl-8">
-                <div className={`absolute left-0 top-0.5 w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shadow ${
-                  step.completed
-                    ? 'bg-amber-500 text-slate-900 border-2 border-amber-400'
-                    : 'bg-[var(--bg-surface-hover)] text-[var(--text-muted)] border border-[var(--border-color)]'
-                }`}>
-                  {step.completed ? <CheckCircle2 size={16} /> : idx + 1}
-                </div>
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <h4 className={`text-xs font-bold ${step.completed ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`}>
-                      {step.title}
-                    </h4>
-                    <span className="text-[10px] text-[var(--text-light)] font-mono">{step.time}</span>
-                  </div>
-                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                    {step.description}
-                  </p>
-                </div>
+          {!query ? (
+            <div className="bg-[var(--bg-surface-hover)] border border-[var(--border-color)] rounded-xl p-6 text-center space-y-2">
+              <PackageSearch size={30} className="mx-auto text-amber-500 opacity-80" />
+              <p className="text-xs font-bold text-[var(--text-main)]">
+                Informe o número do pedido ou código de rastreamento acima
+              </p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Para ver todos os seus pedidos automaticamente, entre na sua conta e clique em <strong>Pedidos</strong> no topo da página.
+              </p>
+            </div>
+          ) : !matchedOrder ? (
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-5 flex items-start gap-3 text-xs">
+              <AlertCircle size={18} className="text-amber-500 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold text-[var(--text-main)]">
+                  Nenhum pedido localizado para "{submittedCode}".
+                </p>
+                <p className="text-[var(--text-muted)]">
+                  Verifique se o código foi digitado corretamente ou faça login na conta do revendedor para consultar seus pedidos protegidos.
+                </p>
               </div>
-            ))}
-          </div>
+            </div>
+          ) : (
+            <>
+              {/* Timeline Steps */}
+              <div className="space-y-6 relative before:absolute before:inset-0 before:left-3.5 before:w-0.5 before:bg-[var(--border-color)]">
+                {trackingSteps.map((step, idx) => (
+                  <div key={idx} className="relative flex items-start gap-4 pl-8">
+                    <div
+                      className={`absolute left-0 top-0.5 w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shadow ${
+                        step.completed
+                          ? 'bg-amber-500 text-slate-900 border-2 border-amber-400'
+                          : 'bg-[var(--bg-surface-hover)] text-[var(--text-muted)] border border-[var(--border-color)]'
+                      }`}
+                    >
+                      {step.completed ? <CheckCircle2 size={16} /> : idx + 1}
+                    </div>
 
-          <div className="bg-[var(--bg-surface-hover)] p-4 rounded-xl border border-[var(--border-color)] text-xs space-y-1 flex items-center justify-between">
-            <span className="text-[var(--text-muted)]">Código de Rastreamento:</span>
-            <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm">
-              {searchCode || "ML-BR9821039"}
-            </span>
-          </div>
+                    <div className="space-y-1 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className={`text-xs font-bold ${step.completed ? 'text-[var(--text-main)]' : 'text-[var(--text-muted)]'}`}>
+                          {step.title}
+                        </h4>
+                        <span className="text-[10px] text-[var(--text-muted)] font-mono">{step.time}</span>
+                      </div>
+                      <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                        {step.description}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="bg-[var(--bg-surface-hover)] p-4 rounded-xl border border-[var(--border-color)] text-xs flex items-center justify-between">
+                <span className="text-[var(--text-muted)]">Pedido / Rastreamento:</span>
+                <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm">
+                  {matchedOrder.trackingCode || matchedOrder.id}
+                </span>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </div>,

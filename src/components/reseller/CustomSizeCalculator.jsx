@@ -34,7 +34,7 @@ export const CustomSizeCalculator = ({ product, onClose }) => {
   const [unit, setUnit] = useState('cm'); // 'mm' | 'cm' | 'm'
   const [widthInput, setWidthInput] = useState(80); // 80 cm
   const [heightInput, setHeightInput] = useState(18); // 18 cm
-  const [customText, setCustomText] = useState('Studio Bella');
+  const [customText, setCustomText] = useState('');
   const [selectedFontId, setSelectedFontId] = useState(() => activeFonts[0]?.id || fontList[0]?.id || 'ArialBold');
   const [isProportionalLocked, setIsProportionalLocked] = useState(true);
   const [fontMetrics, setFontMetrics] = useState(null);
@@ -345,7 +345,7 @@ export const CustomSizeCalculator = ({ product, onClose }) => {
                   type="text"
                   value={customText}
                   onChange={(e) => setCustomText(e.target.value)}
-                  placeholder="Ex: Studio Bella, Dra. Camila, Barbearia..."
+                  placeholder="Ex: Nome da loja, marca ou frase desejada..."
                   className="w-full bg-[var(--bg-surface-hover)] border border-[var(--border-color)] p-3 rounded-2xl text-sm font-semibold text-[var(--text-main)] focus:outline-none focus:border-amber-500"
                 />
 
@@ -511,7 +511,7 @@ export const CustomSizeCalculator = ({ product, onClose }) => {
                   type="text"
                   value={resellerWhatsapp}
                   onChange={(e) => setResellerWhatsapp(e.target.value)}
-                  placeholder="(DDD) 99999-9999"
+                  placeholder="Ex: (71) 99999-0000"
                   className="w-full bg-[var(--bg-surface-hover)] border border-[var(--border-color)] p-2.5 rounded-xl text-xs font-mono text-[var(--text-main)] focus:outline-none focus:border-amber-500"
                 />
               </div>

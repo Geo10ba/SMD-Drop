@@ -55,6 +55,7 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
   const [taxRegimeId, setTaxRegimeId] = useState('mei'); // MEI is default (0% tax)
   const [customTaxRate, setCustomTaxRate] = useState(0.0);
   const [packagingCost, setPackagingCost] = useState(0.00); // R$ 0.00 - Factory does and includes packaging!
+  const [extraShippingCost, setExtraShippingCost] = useState(0.00);
   const [returnLossPct, setReturnLossPct] = useState(0.0);
   const [adsAcosPct, setAdsAcosPct] = useState(0.0);
 
@@ -69,11 +70,12 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
       wholesaleCost: cost,
       channelId,
       packagingCost: Number(packagingCost),
+      extraShippingCost: Number(extraShippingCost),
       taxRatePct: activeTaxRate,
       returnLossPct: Number(returnLossPct),
       adsAcosPct: Number(adsAcosPct)
     });
-  }, [cost, channelId, packagingCost, activeTaxRate, returnLossPct, adsAcosPct]);
+  }, [cost, channelId, packagingCost, extraShippingCost, activeTaxRate, returnLossPct, adsAcosPct]);
 
   const profitResult = useMemo(() => {
     return calculateRealProfit({
@@ -81,11 +83,12 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
       salePrice: Number(salePrice),
       channelId,
       packagingCost: Number(packagingCost),
+      extraShippingCost: Number(extraShippingCost),
       taxRatePct: activeTaxRate,
       returnLossPct: Number(returnLossPct),
       adsAcosPct: Number(adsAcosPct)
     });
-  }, [cost, salePrice, channelId, packagingCost, activeTaxRate, returnLossPct, adsAcosPct]);
+  }, [cost, salePrice, channelId, packagingCost, extraShippingCost, activeTaxRate, returnLossPct, adsAcosPct]);
 
   const projectedMonthlyProfit = profitResult.netProfit * monthlyVolume;
 
@@ -303,19 +306,39 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
                 </div>
               </div>
 
-              {/* Volume Projection */}
-              <div>
-                <label className="block font-bold text-[var(--text-muted)] uppercase mb-1">
-                  3. Volume Previsto de Vendas (Unidades/mês)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={monthlyVolume}
-                  onChange={(e) => setMonthlyVolume(Math.max(1, parseInt(e.target.value) || 1))}
-                  className="w-full bg-[var(--bg-surface-hover)] border border-[var(--border-color)] p-2.5 rounded-xl font-mono text-xs font-bold text-[var(--text-main)] focus:outline-none focus:border-emerald-500"
-                />
+              {/* Volume & Shipping Projection */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-[var(--text-muted)] uppercase mb-1">
+                    3. Volume Previsto (Un/mês)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={monthlyVolume}
+                    onChange={(e) => setMonthlyVolume(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="w-full bg-[var(--bg-surface-hover)] border border-[var(--border-color)] p-2.5 rounded-xl font-mono text-xs font-bold text-[var(--text-main)] focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[var(--text-muted)] uppercase mb-1">
+                    4. Frete Pago por Você (R$)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={extraShippingCost}
+                    onChange={(e) => setExtraShippingCost(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full bg-[var(--bg-surface-hover)] border border-[var(--border-color)] p-2.5 rounded-xl font-mono text-xs font-bold text-[var(--text-main)] focus:outline-none focus:border-emerald-500"
+                    placeholder="0.00 (Etiqueta Marketplace = R$ 0)"
+                  />
+                </div>
               </div>
+              <p className="text-[10px] text-[var(--text-muted)] -mt-2">
+                Deixe R$ 0,00 se o cliente pagar o frete ou usar etiqueta do marketplace. Para Envio Direto com frete grátis, informe o frete estimado (ex: R$ 22,50).
+              </p>
 
               {/* Factory Packaging Banner */}
               <div className="bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-xl flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
@@ -481,6 +504,13 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
                     <div className="flex justify-between items-center py-1 px-1 border-b border-slate-800">
                       <span className="text-white font-bold">(-) Frete Grátis Obrigatório (&gt; R$ 79):</span>
                       <span className="font-mono font-black text-rose-300 text-xs">- R$ {profitResult.shippingCost.toFixed(2)}</span>
+                    </div>
+                  )}
+
+                  {profitResult.extraShippingCost > 0 && (
+                    <div className="flex justify-between items-center py-1 px-1 border-b border-slate-800">
+                      <span className="text-white font-bold">(-) Frete / Envio Direto Informado:</span>
+                      <span className="font-mono font-black text-rose-300 text-xs">- R$ {profitResult.extraShippingCost.toFixed(2)}</span>
                     </div>
                   )}
 

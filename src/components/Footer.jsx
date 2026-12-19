@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
 import logoImg from '../assets/logo.png';
 import { LegalModal } from './LegalModal';
+import { isPlaceholderContact } from '../utils/formatters';
 import { 
   Building2, 
   ShieldCheck, 
@@ -34,9 +35,21 @@ const YoutubeIcon = () => (
   </svg>
 );
 
-export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
-  const { companySettings } = useStore();
+export const Footer = ({ onOpenTracking, onOpenFaq, onOpenHowItWorks, onOpenAdminLogin }) => {
+  const { companySettings, isSettingsLoaded } = useStore();
   const [legalModalMode, setLegalModalMode] = useState(null); // 'terms', 'privacy' or null
+
+  const cleanCnpj = companySettings?.cnpj && companySettings.cnpj !== '45.109.892/0001-99' ? companySettings.cnpj : '';
+  const cleanAddress = !isPlaceholderContact(companySettings?.address) ? companySettings.address : '';
+  const cleanEmail = !isPlaceholderContact(companySettings?.email) ? companySettings.email : '';
+  const cleanPhone = !isPlaceholderContact(companySettings?.phone) ? companySettings.phone : '';
+  const cleanInstagram = !isPlaceholderContact(companySettings?.socialLinks?.instagram) ? companySettings.socialLinks.instagram : '';
+  const cleanFacebook = !isPlaceholderContact(companySettings?.socialLinks?.facebook) ? companySettings.socialLinks.facebook : '';
+  const cleanWhatsapp = !isPlaceholderContact(companySettings?.socialLinks?.whatsapp) ? companySettings.socialLinks.whatsapp : '';
+  const cleanYoutube = !isPlaceholderContact(companySettings?.socialLinks?.youtube) ? companySettings.socialLinks.youtube : '';
+  const validSites = (companySettings?.mySites || []).filter(
+    (site) => site?.url && !site.url.includes('atacado.smddrop.com.br') && !site.url.includes('acrilico.smddrop.com.br')
+  );
 
   return (
     <footer className="border-t border-[var(--border-color)] bg-[var(--bg-surface)] pt-12 pb-8 text-xs text-[var(--text-muted)] transition-colors duration-200">
@@ -65,16 +78,22 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
               Plataforma industrial de fabricação e distribuição exclusiva para revendedores de e-commerce e marketplaces.
             </p>
 
-            <div className="space-y-1.5 text-[11px] pt-1 text-[var(--text-muted)]">
-              <div className="flex items-center gap-1.5">
-                <Building2 size={13} className="text-amber-500 shrink-0" />
-                <span>CNPJ: <strong className="text-[var(--text-main)]">{companySettings.cnpj}</strong></span>
+            {isSettingsLoaded && (cleanCnpj || cleanAddress) && (
+              <div className="space-y-1.5 text-[11px] pt-1 text-[var(--text-muted)]">
+                {cleanCnpj && (
+                  <div className="flex items-center gap-1.5">
+                    <Building2 size={13} className="text-amber-500 shrink-0" />
+                    <span>CNPJ: <strong className="text-[var(--text-main)]">{cleanCnpj}</strong></span>
+                  </div>
+                )}
+                {cleanAddress && (
+                  <div className="flex items-center gap-1.5">
+                    <MapPin size={13} className="text-amber-500 shrink-0" />
+                    <span className="line-clamp-1">{cleanAddress}</span>
+                  </div>
+                )}
               </div>
-              <div className="flex items-center gap-1.5">
-                <MapPin size={13} className="text-amber-500 shrink-0" />
-                <span className="line-clamp-1">{companySettings.address}</span>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Column 2: Meus Sites / External Portals */}
@@ -83,7 +102,7 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
               <Globe size={14} className="text-amber-500" /> Meus Sites & Ecossistema
             </h4>
             <ul className="space-y-2">
-              {companySettings.mySites && companySettings.mySites.map((site, idx) => (
+              {validSites.map((site, idx) => (
                 <li key={idx}>
                   <a
                     href={site.url}
@@ -96,6 +115,17 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
                   </a>
                 </li>
               ))}
+              {onOpenHowItWorks && (
+                <li>
+                  <button
+                    onClick={onOpenHowItWorks}
+                    className="hover:text-amber-500 transition-colors flex items-center gap-1.5 font-medium text-xs text-[var(--text-main)]"
+                  >
+                    <ShieldCheck size={13} className="text-emerald-500 shrink-0" />
+                    Como Funciona & Prazos
+                  </button>
+                </li>
+              )}
               <li>
                 <button
                   onClick={onOpenTracking}
@@ -163,9 +193,9 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
             </h4>
             
             <div className="flex items-center gap-2 pt-1">
-              {companySettings.socialLinks?.instagram && (
+              {cleanInstagram && (
                 <a
-                  href={companySettings.socialLinks.instagram}
+                  href={cleanInstagram}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-9 h-9 rounded-xl bg-pink-500/10 border border-pink-500/30 text-pink-500 hover:bg-pink-500 hover:text-white flex items-center justify-center transition-all shadow-sm"
@@ -175,9 +205,9 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
                 </a>
               )}
 
-              {companySettings.socialLinks?.facebook && (
+              {cleanFacebook && (
                 <a
-                  href={companySettings.socialLinks.facebook}
+                  href={cleanFacebook}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/30 text-blue-500 hover:bg-blue-500 hover:text-white flex items-center justify-center transition-all shadow-sm"
@@ -187,9 +217,9 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
                 </a>
               )}
 
-              {companySettings.socialLinks?.whatsapp && (
+              {cleanWhatsapp && (
                 <a
-                  href={companySettings.socialLinks.whatsapp}
+                  href={cleanWhatsapp}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-500 hover:bg-emerald-500 hover:text-white flex items-center justify-center transition-all shadow-sm"
@@ -199,9 +229,9 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
                 </a>
               )}
 
-              {companySettings.socialLinks?.youtube && (
+              {cleanYoutube && (
                 <a
-                  href={companySettings.socialLinks.youtube}
+                  href={cleanYoutube}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-9 h-9 rounded-xl bg-red-500/10 border border-red-500/30 text-red-500 hover:bg-red-500 hover:text-white flex items-center justify-center transition-all shadow-sm"
@@ -212,18 +242,28 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
               )}
             </div>
 
-            <div className="space-y-1.5 text-[11px] pt-2 text-[var(--text-muted)] font-medium">
-              <div className="flex items-center gap-1.5">
-                <Mail size={13} className="text-amber-500 shrink-0" />
-                <a href={`mailto:${companySettings.email}`} className="hover:text-amber-500 transition-colors">
-                  {companySettings.email}
-                </a>
+            {isSettingsLoaded && (cleanEmail || cleanPhone) ? (
+              <div className="space-y-1.5 text-[11px] pt-2 text-[var(--text-muted)] font-medium">
+                {cleanEmail && (
+                  <div className="flex items-center gap-1.5">
+                    <Mail size={13} className="text-amber-500 shrink-0" />
+                    <a href={`mailto:${cleanEmail}`} className="hover:text-amber-500 transition-colors">
+                      {cleanEmail}
+                    </a>
+                  </div>
+                )}
+                {cleanPhone && (
+                  <div className="flex items-center gap-1.5">
+                    <Phone size={13} className="text-amber-500 shrink-0" />
+                    <span>{cleanPhone}</span>
+                  </div>
+                )}
               </div>
-              <div className="flex items-center gap-1.5">
-                <Phone size={13} className="text-amber-500 shrink-0" />
-                <span>{companySettings.phone}</span>
-              </div>
-            </div>
+            ) : (
+              <p className="text-[11px] text-[var(--text-muted)] pt-1">
+                Atendimento aos parceiros diretamente pelo portal (Rastreamento e Central de Ajuda).
+              </p>
+            )}
           </div>
 
         </div>
@@ -231,7 +271,7 @@ export const Footer = ({ onOpenTracking, onOpenFaq, onOpenAdminLogin }) => {
         {/* Bottom Copyright Bar */}
         <div className="pt-6 border-t border-[var(--border-color)] flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-[var(--text-muted)] text-center sm:text-left">
           <p className="font-semibold text-[var(--text-main)]">
-            {companySettings.name} Platform © {new Date().getFullYear()} • Todos os direitos reservados.
+            {isSettingsLoaded ? `${companySettings.name || 'SMD Drop'} • © ${new Date().getFullYear()} • Todos os direitos reservados.` : `© ${new Date().getFullYear()} • Todos os direitos reservados.`}
           </p>
           <div className="flex items-center gap-4">
             <p className="text-[10px] text-[var(--text-muted)] hidden md:block">

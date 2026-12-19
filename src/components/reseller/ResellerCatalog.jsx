@@ -12,6 +12,7 @@ import { ResellerTiersModal } from './ResellerTiersModal';
 import { calculateResellerTier } from '../../utils/resellerTiers';
 import { VariationSelectionModal } from './VariationSelectionModal';
 import { calculateRealProfit } from '../../utils/channelPricing';
+import { formatBRL, pluralize } from '../../utils/formatters';
 import { 
   Ruler, 
   ShoppingBag, 
@@ -148,7 +149,7 @@ const ProductCardMedia = ({ product, itemsPerRow, isM2, hasVars, productVariatio
           </span>
         ) : hasVars ? (
           <span className="bg-amber-500 text-slate-950 font-black text-[9px] px-2 py-0.5 rounded-full shadow-md uppercase tracking-wider">
-            ✨ {productVariations.length} Variações
+            ✨ {pluralize(productVariations.length, 'Variação', 'Variações')}
           </span>
         ) : (
           <span className="badge-emerald font-bold text-[10px] shadow-md">
@@ -202,9 +203,10 @@ const ProductCardMedia = ({ product, itemsPerRow, isM2, hasVars, productVariatio
   );
 };
 
-export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
+export const ResellerCatalog = ({ onOpenCart, onOpenRegister, onOpenHowItWorks }) => {
   const { 
     products, 
+    isInitialLoading,
     addToCart, 
     openMagicImport, 
     itemsPerPage, 
@@ -255,15 +257,15 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
 
   const DEFAULT_HERO_SETTINGS = {
     enabled: true,
-    badge: "OPORTUNIDADE DE RENDA EXTRA • FABRICAÇÃO PRÓPRIA B2B",
-    title: "Venda Produtos de Acrílico & Neon LED Sem Estoque e Lucre de R$ 3.000 a R$ 15.000/mês!",
-    subtitle: "A fábrica SMD Drop cuida de tudo para você: nós produzimos sob medida, embalamos em caixa neutra e despachamos direto para o seu cliente final com a sua etiqueta do Mercado Livre, Shopee ou Amazon.",
-    ctaText: "✨ Criar Conta Grátis e Liberar Atacado em 30s →",
+    badge: "FABRICAÇÃO PRÓPRIA B2B • ENVIO EM 24H A 72H",
+    title: "Venda Relógios, Quadros e Decoração em MDF Sem Estoque!",
+    subtitle: "A fábrica produz sob demanda, embala em caixa neutra e despacha direto para o seu cliente final com a sua etiqueta do Mercado Livre, Shopee ou Amazon.",
+    ctaText: "✨ Criar Conta Grátis e Liberar Atacado →",
     bullet1Title: "Zero Estoque",
     bullet1Subtitle: "Só pague após vender",
     bullet2Title: "Envio Cego Neutro",
     bullet2Subtitle: "Sua marca na etiqueta",
-    bullet3Title: "Margem de 300%",
+    bullet3Title: "Margem de 40% a 150%",
     bullet3Subtitle: "Preços direto de fábrica"
   };
 
@@ -381,6 +383,16 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
                   <ShieldCheck size={14} /> Garantia Anti-Quebra & Envio Cego
                 </button>
 
+                {onOpenHowItWorks && (
+                  <button
+                    type="button"
+                    onClick={onOpenHowItWorks}
+                    className="text-[11px] text-emerald-300 hover:text-emerald-200 font-bold flex items-center justify-center sm:justify-start gap-1 transition underline cursor-pointer"
+                  >
+                    Como Funciona & Prazos →
+                  </button>
+                )}
+
               </div>
             </div>
 
@@ -405,16 +417,54 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
                       💵
                     </div>
                     <div>
-                      <span className="text-xs font-bold text-white block">Lucro no Seu Bolso</span>
-                      <span className="text-[10px] text-amber-300 font-semibold block">Margem Média de 300% por Venda</span>
+                      <span className="text-xs font-bold text-white block">Lucro Real por Venda</span>
+                      <span className="text-[10px] text-amber-300 font-semibold block">Margem Média de 40% a 150%</span>
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-black uppercase tracking-wider animate-pulse">
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-black uppercase tracking-wider">
                     FÁBRICA B2B
                   </span>
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Onboarding Guiado para Novos Revendedores (Quando logado e ainda sem pedidos) */}
+      {currentUser && !isAdmin && userOrdersCount === 0 && (
+        <div className="bg-[var(--bg-surface)] border border-amber-500/30 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-500 block">
+                PRIMEIROS PASSOS DO REVENDEDOR
+              </span>
+              <h3 className="text-sm sm:text-base font-extrabold text-[var(--text-main)] font-['Outfit']">
+                Como fazer sua primeira venda em 4 passos simples
+              </h3>
+            </div>
+            {onOpenHowItWorks && (
+              <button
+                type="button"
+                onClick={onOpenHowItWorks}
+                className="btn-secondary text-xs font-bold py-1.5 px-3 shrink-0"
+              >
+                Ver Tutorial de Etiqueta & Prazos →
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            {[
+              { step: '1. Escolha & Kit Mídia', desc: 'Abra o Kit Mídia do produto para baixar fotos HD, título SEO e ficha técnica.' },
+              { step: '2. Simule o Lucro', desc: 'Clique em Lucro no card para conferir taxas da Shopee/ML e definir seu preço.' },
+              { step: '3. Anuncie e Venda', desc: 'Publique na Shopee, Mercado Livre ou WhatsApp sem precisar de estoque.' },
+              { step: '4. Anexe a Etiqueta', desc: 'Compre no atacado com a etiqueta PDF/ZPL e acompanhe o rastreio aqui.' }
+            ].map((item) => (
+              <div key={item.step} className="bg-[var(--bg-surface-hover)] border border-[var(--border-color)] rounded-xl p-3 space-y-1">
+                <span className="font-extrabold text-amber-600 dark:text-amber-400 block">{item.step}</span>
+                <p className="text-[11px] text-[var(--text-muted)] leading-snug">{item.desc}</p>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -571,31 +621,47 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
           </div>
 
           {/* Catalog Grid (Dynamic Column Count) */}
-          {displayProducts.length === 0 ? (
+          {isInitialLoading && displayProducts.length === 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 my-6">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={idx} className="glass-panel overflow-hidden animate-pulse">
+                  <div className="aspect-square bg-[var(--bg-surface-hover)]" />
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="h-3 w-20 bg-[var(--bg-surface-hover)] rounded" />
+                    <div className="h-4 w-full bg-[var(--bg-surface-hover)] rounded" />
+                    <div className="h-16 w-full bg-[var(--bg-surface-hover)] rounded-xl" />
+                    <div className="h-8 w-full bg-[var(--bg-surface-hover)] rounded-xl" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : displayProducts.length === 0 ? (
             <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl p-12 text-center space-y-4 my-6 shadow-sm">
               <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto text-3xl font-bold shadow-inner">
                 📦
               </div>
               <h3 className="text-xl font-extrabold text-[var(--text-main)] font-['Outfit']">
-                Catálogo da Fábrica Zerado (Pronto para Produção)
+                {isAdmin ? 'Nenhum produto publicado no catálogo' : 'Catálogo em atualização'}
               </h3>
               <p className="text-xs text-[var(--text-muted)] max-w-md mx-auto leading-relaxed">
-                O sistema foi totalmente limpo e está 100% pronto para você começar a cadastrar os seus produtos oficiais ou capturar anúncios via Botão Mágico!
+                {isAdmin
+                  ? 'Publique itens aprovados ou utilize o Botão Mágico para adicionar novos produtos ao catálogo.'
+                  : 'Novos produtos estão sendo preparados pela nossa fábrica. Crie sua conta grátis para receber acesso imediato ao atacado.'}
               </p>
               <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-                {currentUser?.role === 'admin' ? (
+                {isAdmin ? (
                   <button
                     onClick={() => openMagicImport()}
                     className="btn-gold py-2.5 px-5 text-xs font-bold shadow-md flex items-center gap-1.5"
                   >
-                    <Wand2 size={16} /> ⚡ Capturar Anúncio com Botão Mágico
+                    <Wand2 size={16} /> ⚡ Cadastrar Produto
                   </button>
                 ) : (
                   <button
                     onClick={onOpenRegister}
                     className="btn-gold py-2.5 px-5 text-xs font-bold shadow-md flex items-center gap-1.5"
                   >
-                    <UserPlus size={16} /> ✨ Criar Conta Grátis em 30s →
+                    <UserPlus size={16} /> ✨ Criar Conta Grátis →
                   </button>
                 )}
               </div>
@@ -674,8 +740,8 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
                                 <span className="font-bold text-[var(--text-muted)] uppercase text-[10px]">Atacado:</span>
                                 <span className="font-extrabold text-[var(--text-main)] font-['Outfit'] text-xs">
                                   {hasVars
-                                    ? (minW === maxW ? `R$ ${minW.toFixed(2)}` : `R$ ${minW.toFixed(2)} ~ R$ ${maxW.toFixed(2)}`)
-                                    : `R$ ${Number(product.wholesalePrice || 0).toFixed(2)}`}
+                                    ? (minW === maxW ? formatBRL(minW) : `${formatBRL(minW)} ~ ${formatBRL(maxW)}`)
+                                    : formatBRL(product.wholesalePrice)}
                                 </span>
                               </div>
 
@@ -684,7 +750,7 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
                                 <div className="flex items-center justify-between gap-1 pt-1 border-t border-[var(--border-color)]">
                                   <span className="text-[10px] font-bold text-[var(--text-main)] whitespace-nowrap">Modelos:</span>
                                   <span className="text-[10px] font-extrabold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30 truncate">
-                                    ✨ {productVariations.length} opções p/ escolher
+                                    ✨ {pluralize(productVariations.length, 'opção', 'opções')} p/ escolher
                                   </span>
                                 </div>
                               ) : (
@@ -736,7 +802,7 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
                                       <span>Lucro Líquido:</span>
                                     </div>
                                     <div className="font-black text-emerald-700 dark:text-emerald-300 font-mono">
-                                      +R$ {profitCalc.netProfit.toFixed(2)}
+                                      +{formatBRL(profitCalc.netProfit)}
                                       <span className="text-[9px] font-semibold text-emerald-600/80 dark:text-emerald-400/80 ml-1">
                                         ({profitCalc.netMarginPct.toFixed(0)}%)
                                       </span>
@@ -750,7 +816,7 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister }) => {
                           /* UNAUTHENTICATED VISITOR VIEW */
                           <div className="space-y-1 text-center py-0.5">
                             <span className="text-[10px] font-bold text-[var(--text-muted)] block truncate">
-                              {isM2 ? 'Projeto Sob Medida Laser' : `Sugestão Varejo: R$ ${Number(product.suggestedRetailPrice || 0).toFixed(2)}`}
+                              {isM2 ? 'Projeto Sob Medida Laser' : `Sugestão Varejo: ${formatBRL(product.suggestedRetailPrice)}`}
                             </span>
                             <span className="text-[10px] font-extrabold text-amber-500 block">
                               🔒 Atacado Reservado

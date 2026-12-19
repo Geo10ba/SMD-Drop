@@ -334,7 +334,7 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
               </div>
             </div>
 
-            {/* Graph 2: Sales Channel Distribution Donut */}
+            {/* Graph 2: Sales Channel Distribution Donut (Real Orders) */}
             <div className="glass-panel p-6 space-y-4">
               <div>
                 <span className="text-[10px] font-bold text-amber-500 uppercase tracking-widest block">
@@ -345,55 +345,78 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
                 </h3>
               </div>
 
-              {/* Donut Simulation */}
-              <div className="flex flex-col items-center justify-center py-4">
-                <div className="relative w-40 h-40">
-                  <svg viewBox="0 0 36 36" className="w-full h-full transform -rotate-90">
-                    <path
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                      fill="none"
-                      stroke="#f59e0b"
-                      strokeWidth="3.8"
-                      strokeDasharray="50, 100"
-                    />
-                    <path
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                      fill="none"
-                      stroke="#ea580c"
-                      strokeWidth="3.8"
-                      strokeDasharray="30, 100"
-                      strokeDashoffset="-50"
-                    />
-                    <path
-                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                      fill="none"
-                      stroke="#0284c7"
-                      strokeWidth="3.8"
-                      strokeDasharray="20, 100"
-                      strokeDashoffset="-80"
-                    />
-                  </svg>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                    <span className="text-xs text-[var(--text-muted)] font-medium">Total Canais</span>
-                    <span className="text-lg font-extrabold text-[var(--text-main)] font-['Outfit']">100%</span>
-                  </div>
-                </div>
+              {(() => {
+                const total = myOrders.length;
+                if (total === 0) {
+                  return (
+                    <div className="py-10 text-center space-y-2 text-xs text-[var(--text-muted)]">
+                      <BarChart2 size={32} className="mx-auto text-amber-500/50" />
+                      <p className="font-semibold text-[var(--text-main)]">Nenhuma venda registrada ainda</p>
+                      <p className="text-[11px] max-w-xs mx-auto">
+                        Assim que você concluir seu primeiro pedido, a distribuição real entre Mercado Livre, Shopee e Venda Direta aparecerá aqui.
+                      </p>
+                    </div>
+                  );
+                }
 
-                <div className="w-full space-y-2 pt-4 text-xs font-medium">
-                  <div className="flex justify-between items-center">
-                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Mercado Livre</span>
-                    <span className="font-bold">50%</span>
+                const mlCount = myOrders.filter((o) => (o.marketplace || '').toLowerCase().includes('mercado')).length;
+                const shopeeCount = myOrders.filter((o) => (o.marketplace || '').toLowerCase().includes('shopee')).length;
+                const directCount = Math.max(0, total - mlCount - shopeeCount);
+                const mlPct = Math.round((mlCount / total) * 100);
+                const shopeePct = Math.round((shopeeCount / total) * 100);
+                const directPct = Math.max(0, 100 - mlPct - shopeePct);
+
+                return (
+                  <div className="flex flex-col items-center justify-center py-4">
+                    <div className="relative w-40 h-40">
+                      <svg viewBox="0 0 36 36" className="w-full h-full transform -rotate-90">
+                        <path
+                          d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                          fill="none"
+                          stroke="#f59e0b"
+                          strokeWidth="3.8"
+                          strokeDasharray={`${mlPct}, 100`}
+                        />
+                        <path
+                          d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                          fill="none"
+                          stroke="#ea580c"
+                          strokeWidth="3.8"
+                          strokeDasharray={`${shopeePct}, 100`}
+                          strokeDashoffset={`-${mlPct}`}
+                        />
+                        <path
+                          d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                          fill="none"
+                          stroke="#0284c7"
+                          strokeWidth="3.8"
+                          strokeDasharray={`${directPct}, 100`}
+                          strokeDashoffset={`-${mlPct + shopeePct}`}
+                        />
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                        <span className="text-xs text-[var(--text-muted)] font-medium">Pedidos</span>
+                        <span className="text-lg font-extrabold text-[var(--text-main)] font-['Outfit']">{total}</span>
+                      </div>
+                    </div>
+
+                    <div className="w-full space-y-2 pt-4 text-xs font-medium">
+                      <div className="flex justify-between items-center">
+                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Mercado Livre</span>
+                        <span className="font-bold">{mlPct}% ({mlCount})</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-orange-600" /> Shopee</span>
+                        <span className="font-bold">{shopeePct}% ({shopeeCount})</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-sky-600" /> Amazon / Direto</span>
+                        <span className="font-bold">{directPct}% ({directCount})</span>
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex justify-between items-center">
-                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-orange-600" /> Shopee</span>
-                    <span className="font-bold">30%</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-sky-600" /> Amazon / Loja Própria</span>
-                    <span className="font-bold">20%</span>
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
             </div>
           </div>
         </div>

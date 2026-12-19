@@ -94,7 +94,7 @@ export const AdminLoginModal = ({ isOpen, onClose, onOpenRegister }) => {
                 />
               </div>
               <span className="text-[10px] text-[var(--text-muted)] mt-1 block">
-                Autenticação segura via Supabase Auth (JWT).
+                Acesso restrito à administração da fábrica.
               </span>
             </div>
 

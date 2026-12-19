@@ -122,6 +122,7 @@ export function calculateRealProfit({
   salePrice,
   channelId = 'ml_classic',
   packagingCost = 0.00,
+  extraShippingCost = 0.00,
   taxRatePct = 0.0,
   returnLossPct = 0.0,
   adsAcosPct = 0.0
@@ -129,6 +130,7 @@ export function calculateRealProfit({
   const cost = Math.max(0, Number(wholesaleCost) || 0);
   const price = Math.max(0, Number(salePrice) || 0);
   const pkg = Math.max(0, Number(packagingCost) || 0);
+  const extraShip = Math.max(0, Number(extraShippingCost) || 0);
   const taxPct = Math.max(0, Number(taxRatePct) || 0);
   const returnPct = Math.max(0, Number(returnLossPct) || 0);
   const adsPct = Math.max(0, Number(adsAcosPct) || 0);
@@ -146,7 +148,7 @@ export function calculateRealProfit({
   const adsAmount = (price * adsPct) / 100;
 
   // 5. Total de Deduções
-  const totalDeductions = totalChannelFee + taxAmount + returnReserveAmount + adsAmount;
+  const totalDeductions = totalChannelFee + extraShip + taxAmount + returnReserveAmount + adsAmount;
 
   // 6. Custo Operacional do Produto
   const totalProductCost = cost + pkg;
@@ -160,6 +162,7 @@ export function calculateRealProfit({
     salePrice: price,
     wholesaleCost: cost,
     packagingCost: pkg,
+    extraShippingCost: extraShip,
     commissionAmount,
     fixedFee,
     shippingCost,
@@ -184,18 +187,20 @@ export function calculateBreakEvenAndSuggestions({
   wholesaleCost,
   channelId = 'ml_classic',
   packagingCost = 0.00,
+  extraShippingCost = 0.00,
   taxRatePct = 0.0,
   returnLossPct = 0.0,
   adsAcosPct = 0.0
 }) {
   const cost = Math.max(0, Number(wholesaleCost) || 0);
   const pkg = Math.max(0, Number(packagingCost) || 0);
+  const extraShip = Math.max(0, Number(extraShippingCost) || 0);
   const taxPct = Math.max(0, Number(taxRatePct) || 0);
   const returnPct = Math.max(0, Number(returnLossPct) || 0);
   const adsPct = Math.max(0, Number(adsAcosPct) || 0);
   const channel = SALES_CHANNELS[channelId] || SALES_CHANNELS.ml_classic;
 
-  const totalBaseCost = cost + pkg;
+  const totalBaseCost = cost + pkg + extraShip;
 
   // Helper para resolver o preço dado um percentual de margem pretendida e custos fixos
   const solvePrice = (fixedExpense, targetMarginPct = 0) => {

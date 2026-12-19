@@ -26,7 +26,7 @@ import {
   Check
 } from 'lucide-react';
 import { BlindShippingTrustModal } from '../common/BlindShippingTrustModal';
-import { calculateMelhorEnvioShipping } from '../../lib/melhorenvio';
+import { calculateMelhorEnvioShipping, isMelhorEnvioConfigured } from '../../lib/melhorenvio';
 import { 
   createMercadoPagoPixPayment, 
   createMercadoPagoPreference,
@@ -630,11 +630,15 @@ export const CheckoutModal = ({ isOpen, onClose, onOpenWallet }) => {
                     </div>
                   </div>
 
-                  {/* Mercado Envios Shipping Options */}
+                  {/* Shipping Options */}
                   <div className="pt-2">
                     <label className="block text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2 flex items-center justify-between">
-                      <span>Cotação Mercado Envios / Correios</span>
-                      {loadingShipping && <span className="text-amber-500 text-[10px]">Calculando frete real...</span>}
+                      <span>
+                        {isMelhorEnvioConfigured()
+                          ? 'Cotação Mercado Envios / Correios'
+                          : 'Tabela de Frete Fabril (Envio Direto)'}
+                      </span>
+                      {loadingShipping && <span className="text-amber-500 text-[10px]">Calculando frete...</span>}
                     </label>
 
                     {shippingOptions.length > 0 ? (

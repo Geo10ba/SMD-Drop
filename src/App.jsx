@@ -15,6 +15,7 @@ const CartDrawer = lazy(() => import('./components/reseller/CartDrawer').then((m
 const CheckoutModal = lazy(() => import('./components/reseller/CheckoutModal').then((m) => ({ default: m.CheckoutModal })));
 const ResellerOrdersModal = lazy(() => import('./components/reseller/ResellerOrdersModal').then((m) => ({ default: m.ResellerOrdersModal })));
 const FaqModal = lazy(() => import('./components/reseller/FaqModal').then((m) => ({ default: m.FaqModal })));
+const HowItWorksModal = lazy(() => import('./components/reseller/HowItWorksModal').then((m) => ({ default: m.HowItWorksModal })));
 const MagicImportModal = lazy(() => import('./components/reseller/MagicImportModal').then((m) => ({ default: m.MagicImportModal })));
 const TrackingModal = lazy(() => import('./components/TrackingModal').then((m) => ({ default: m.TrackingModal })));
 const FactoryDashboard = lazy(() => import('./components/factory/FactoryDashboard').then((m) => ({ default: m.FactoryDashboard })));
@@ -53,6 +54,7 @@ function MainApp() {
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(() => initialRoute.isCheckoutOpen);
   const [isResellerOrdersOpen, setIsResellerOrdersOpen] = useState(() => initialRoute.isResellerOrdersOpen);
   const [isFaqOpen, setIsFaqOpen] = useState(() => initialRoute.isFaqOpen);
+  const [isHowItWorksOpen, setIsHowItWorksOpen] = useState(() => initialRoute.isHowItWorksOpen || false);
   const [isTrackingOpen, setIsTrackingOpen] = useState(() => initialRoute.isTrackingOpen);
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(() => initialRoute.isAdminLoginOpen);
   const [isFulfillmentOpen, setIsFulfillmentOpen] = useState(() => initialRoute.isFulfillmentOpen);
@@ -107,6 +109,7 @@ function MainApp() {
       setIsWalletOpen(path === 'carteira');
       setIsFinancialOpen(path === 'extrato');
       setIsFaqOpen(path === 'ajuda');
+      setIsHowItWorksOpen(path === 'como-funciona');
       setIsTrackingOpen(path === 'rastreio');
       if (path === 'cadastro') {
         setAuthMode('register');
@@ -163,6 +166,7 @@ function MainApp() {
       else if (isWalletOpen) targetPath = 'carteira';
       else if (isFinancialOpen) targetPath = 'extrato';
       else if (isFaqOpen) targetPath = 'ajuda';
+      else if (isHowItWorksOpen) targetPath = 'como-funciona';
       else if (isTrackingOpen) targetPath = 'rastreio';
       else if (isRegisterOpen) targetPath = authMode === 'login' ? 'login' : 'cadastro';
       else if (isAdminLoginOpen) targetPath = 'admin-login';
@@ -186,6 +190,7 @@ function MainApp() {
     isWalletOpen,
     isFinancialOpen,
     isFaqOpen,
+    isHowItWorksOpen,
     isTrackingOpen,
     isRegisterOpen,
     authMode,
@@ -217,6 +222,7 @@ function MainApp() {
         setIsCartOpen(parsed.isCartOpen);
         setIsCheckoutOpen(parsed.isCheckoutOpen);
         setIsFaqOpen(parsed.isFaqOpen);
+        setIsHowItWorksOpen(parsed.isHowItWorksOpen || false);
         setIsTrackingOpen(parsed.isTrackingOpen);
         setIsWalletOpen(parsed.isWalletOpen);
         setIsFinancialOpen(parsed.isFinancialOpen);
@@ -267,6 +273,7 @@ function MainApp() {
         onOpenResellerOrders={() => setIsResellerOrdersOpen(true)}
         onOpenNewProductModal={() => setIsNewProductOpen(true)}
         onOpenFaq={() => setIsFaqOpen(true)}
+        onOpenHowItWorks={() => setIsHowItWorksOpen(true)}
         onOpenRegister={(mode) => handleOpenAuth(mode)}
         onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
         onOpenWallet={() => setIsWalletOpen(true)}
@@ -306,6 +313,7 @@ function MainApp() {
           <ResellerCatalog 
             onOpenCart={() => setIsCartOpen(true)} 
             onOpenRegister={(mode) => handleOpenAuth(mode)}
+            onOpenHowItWorks={() => setIsHowItWorksOpen(true)}
           />
         )}
       </main>
@@ -314,6 +322,7 @@ function MainApp() {
       <Footer
         onOpenTracking={() => setIsTrackingOpen(true)}
         onOpenFaq={() => setIsFaqOpen(true)}
+        onOpenHowItWorks={() => setIsHowItWorksOpen(true)}
         onOpenAdminLogin={() => setIsAdminLoginOpen(true)}
       />
 
@@ -339,6 +348,12 @@ function MainApp() {
         <FaqModal
           isOpen={isFaqOpen}
           onClose={() => setIsFaqOpen(false)}
+        />
+
+        <HowItWorksModal
+          isOpen={isHowItWorksOpen}
+          onClose={() => setIsHowItWorksOpen(false)}
+          onOpenRegister={(mode) => handleOpenAuth(mode)}
         />
 
         <TrackingModal

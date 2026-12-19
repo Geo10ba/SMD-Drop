@@ -130,6 +130,7 @@ export function parseHashRoute(hashString) {
     isCheckoutOpen: clean === 'checkout',
     isResellerOrdersOpen: clean === 'pedidos',
     isFaqOpen: clean === 'ajuda',
+    isHowItWorksOpen: clean === 'como-funciona',
     isTrackingOpen: clean === 'rastreio',
     isWalletOpen: clean === 'carteira',
     isFinancialOpen: clean === 'extrato',

@@ -50,6 +50,7 @@ export const Breadcrumb = ({
       'extrato': { label: 'Extrato Financeiro & Lucro Líquido', icon: TrendingUp },
       'calculadora-m2': { label: 'Orçamento sob Medida CNC', icon: Calculator },
       'ajuda': { label: 'Central de Ajuda & FAQ', icon: HelpCircle },
+      'como-funciona': { label: 'Como Funciona & Prazos', icon: ShieldCheck },
       'rastreio': { label: 'Rastreamento de Envio', icon: Truck },
       'cadastro': { label: 'Cadastro de Revendedor', icon: ShieldCheck },
       'login': { label: 'Acesso à Conta', icon: ShieldCheck },
@@ -136,9 +137,6 @@ export const Breadcrumb = ({
 
       {/* Copy Section Direct Link Pill */}
       <div className="flex items-center gap-2">
-        <span className="font-mono text-[10px] text-[var(--text-muted)] bg-[var(--bg-surface-hover)] px-2 py-0.5 rounded border border-[var(--border-color)] hidden sm:inline-block">
-          path: #{currentPath || 'catalogo'}
-        </span>
         <button
           onClick={handleCopyDirectLink}
           className="text-[11px] font-bold text-amber-600 dark:text-amber-400 hover:text-amber-500 flex items-center gap-1 transition-all hover:scale-105"

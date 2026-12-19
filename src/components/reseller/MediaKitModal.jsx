@@ -4,6 +4,7 @@ import { Download, Copy, Check, Image as ImageIcon, FileText, Tag, Barcode, Shie
 import { useStore } from '../../context/StoreContext';
 import { ResellerProductImagesModal } from './ResellerProductImagesModal';
 import { ImageLightboxModal } from '../common/ImageLightboxModal';
+import { formatBRL, pluralize, formatFactoryStock } from '../../utils/formatters';
 import { generateMarketingContent } from '../../lib/smdAssistIa';
 import { downloadShopeeMassCreationCSV, saveCustomShopeeTemplate, getCustomShopeeTemplateMeta, clearCustomShopeeTemplate } from '../../lib/shopeeExporter';
 import { downloadMarketplaceCSV } from '../../lib/marketplaceExporters';
@@ -638,7 +639,7 @@ export const MediaKitModal = ({ product, onClose, onOpenRegister }) => {
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
-                  <Layers size={14} className="text-amber-500" /> Tabela de Variações ({variations.length} itens cadastrados)
+                  <Layers size={14} className="text-amber-500" /> Tabela de Variações ({pluralize(variations.length, 'item cadastrado', 'itens cadastrados')})
                 </h4>
               </div>
 
@@ -669,13 +670,13 @@ export const MediaKitModal = ({ product, onClose, onOpenRegister }) => {
                             {v.sku || '-'}
                           </td>
                           <td className="py-2.5 px-3 text-right font-extrabold text-amber-500 font-mono">
-                            R$ {(parseFloat(v.wholesalePrice) || 0).toFixed(2)}
+                            {formatBRL(parseFloat(v.wholesalePrice) || 0)}
                           </td>
                           <td className="py-2.5 px-3 text-right font-extrabold text-emerald-500 font-mono">
-                            R$ {(parseFloat(v.price) || 0).toFixed(2)}
+                            {formatBRL(parseFloat(v.price) || 0)}
                           </td>
                           <td className="py-2.5 px-3 text-center font-bold font-mono text-[var(--text-main)]">
-                            {v.stock || 100}
+                            {formatFactoryStock({ factoryStock: v.stock, leadTimeDays: product.leadTimeDays })}
                           </td>
                           <td className="py-2.5 px-3 font-mono text-[var(--text-muted)]">
                             {v.gtin || product.ean || '-'}

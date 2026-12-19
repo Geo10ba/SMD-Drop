@@ -51,10 +51,11 @@ import { Wand2, Clock, CheckCircle, XCircle as XCircleIcon, Send } from 'lucide-
 import { parseShopeeFiles } from '../../lib/shopeeImporter';
 import { OrderDetailsModal } from './OrderDetailsModal';
 import { BancoInterSettingsModal } from './BancoInterSettingsModal';
-import { getMelhorEnvioConfig, saveMelhorEnvioConfig, testMelhorEnvioToken } from '../../lib/melhorenvio';
+import { getMelhorEnvioConfig, saveMelhorEnvioConfig, testMelhorEnvioToken, isMelhorEnvioConfigured } from '../../lib/melhorenvio';
 import { getMercadoPagoConfig, saveMercadoPagoConfig, testMercadoPagoToken } from '../../lib/mercadopago';
 import { sendFactoryDailyBriefingToTelegram } from '../../services/telegramNotification';
 import { buildFactoryBriefingMetrics } from '../../utils/lumenActions';
+import { formatBRL, pluralize, formatFactoryStock } from '../../utils/formatters';
 
 export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTab: externalTab, onTabChange }) => {
   const { 
@@ -108,6 +109,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
   const [searchTerm, setSearchTerm] = useState('');
   const [isSendingBriefing, setIsSendingBriefing] = useState(false);
   const [isBatchTitleOptimizerOpen, setIsBatchTitleOptimizerOpen] = useState(false);
+  const [resetConfirmPhrase, setResetConfirmPhrase] = useState('');
 
   const handleSendTelegramBriefing = async () => {
     setIsSendingBriefing(true);
@@ -607,17 +609,17 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
             <button
               onClick={handleExportFullBackup}
               className="bg-slate-800/90 hover:bg-slate-700/90 text-amber-300 border border-amber-500/30 py-2.5 px-3.5 rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition-all"
-              title="Baixar backup completo de produtos, pedidos e configurações em arquivo JSON"
+              title="Exportar cópia de segurança dos dados do sistema"
             >
-              <Download size={15} /> 📦 Baixar Backup (JSON)
+              <Download size={15} /> 📦 Exportar Dados
             </button>
 
             <button
               onClick={() => backupInputRef.current?.click()}
               className="bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 border border-slate-700 py-2.5 px-3.5 rounded-xl text-xs font-bold shadow-md flex items-center gap-1.5 transition-all"
-              title="Restaurar banco de dados a partir de um arquivo JSON"
+              title="Importar cópia de segurança salva anteriormente"
             >
-              <Upload size={15} /> 📥 Restaurar Backup (JSON)
+              <Upload size={15} /> 📥 Importar Dados
             </button>
             <input
               type="file"
@@ -626,18 +628,6 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
               accept=".json"
               className="hidden"
             />
-
-            <button
-              onClick={async () => {
-                if (window.confirm("⚠️ Tem certeza de que deseja ZERAR todos os dados (produtos, rascunhos, pedidos e banco de dados Supabase) para colocar o sistema 100% limpo em produção?")) {
-                  await resetSystemForProduction();
-                }
-              }}
-              className="bg-red-500/20 border border-red-500/40 hover:bg-red-500/30 text-red-300 py-2.5 px-4 rounded-xl text-xs font-bold shadow-lg flex items-center gap-1.5 transition-all"
-              title="Zerar dados de simulação para produção"
-            >
-              <Trash2 size={16} /> 🧹 Zerar Sistema
-            </button>
 
             <div className="flex items-center gap-2 bg-slate-800/90 px-3 py-2 rounded-xl border border-slate-700 text-xs shadow-inner">
               <span className="text-amber-400 font-bold flex items-center gap-1.5 whitespace-nowrap">
@@ -1075,8 +1065,8 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
                                 </span>
                                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
                                   {p.shopeeId && <span className="font-mono bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 rounded font-bold">ID: {p.shopeeId}</span>}
-                                  {p.variations && p.variations.length > 0 && <span className="font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded">✨ {p.variations.length} variações</span>}
-                                  {p.images && p.images.length > 0 && <span className="font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">📸 {p.images.length} fotos</span>}
+                                  {p.variations && p.variations.length > 0 && <span className="font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded">✨ {pluralize(p.variations.length, 'variação', 'variações')}</span>}
+                                  {p.images && p.images.length > 0 && <span className="font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">📸 {pluralize(p.images.length, 'foto', 'fotos')}</span>}
                                 </div>
                               </div>
                             </div>
@@ -1087,10 +1077,10 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
                             </span>
                           </td>
                           <td className="p-3 font-bold font-mono text-amber-600 dark:text-amber-400">
-                            R$ {p.wholesalePrice?.toFixed(2)}
+                            {formatBRL(p.wholesalePrice)}
                           </td>
                           <td className="p-3 font-bold font-mono text-emerald-600 dark:text-emerald-400">
-                            R$ {p.suggestedRetailPrice?.toFixed(2)}
+                            {formatBRL(p.suggestedRetailPrice)}
                           </td>
                           <td className="p-3 text-[11px]">
                             <div className="font-mono">{p.ncm || '3926.90.90'}</div>
@@ -1442,13 +1432,13 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
                         )}
                       </td>
                       <td className="p-3 font-bold font-mono">
-                        {p.pricingType === 'custom_m2' ? <span className="text-amber-500 font-sans text-xs">Orçamento Manual</span> : `R$ ${p.wholesalePrice.toFixed(2)}`}
+                        {p.pricingType === 'custom_m2' ? <span className="text-amber-500 font-sans text-xs">Orçamento Manual</span> : formatBRL(p.wholesalePrice)}
                       </td>
                       <td className="p-3 text-emerald-600 dark:text-emerald-400 font-bold font-mono">
-                        {p.pricingType === 'custom_m2' ? <span className="text-slate-400 font-sans text-xs">Sob Demanda</span> : `R$ ${p.suggestedRetailPrice.toFixed(2)}`}
+                        {p.pricingType === 'custom_m2' ? <span className="text-slate-400 font-sans text-xs">Sob Demanda</span> : formatBRL(p.suggestedRetailPrice)}
                       </td>
                       <td className="p-3 font-bold">
-                        {p.pricingType === 'custom_m2' ? "Corte a Laser CNC" : `${p.factoryStock} un`}
+                        {formatFactoryStock(p)}
                       </td>
                       <td className="p-3">
                         <span className="bg-emerald-500/10 text-emerald-500 border border-emerald-500/30 px-2 py-0.5 rounded text-[10px] font-extrabold whitespace-nowrap">
@@ -2061,13 +2051,19 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
 
           {/* Box 7: Logistics & Freight API (Mercado Envios / Melhor Envio) */}
           <div id="section-melhor-envio" className="space-y-4 pt-4 border-t border-[var(--border-color)] scroll-mt-20">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <h4 className="font-bold text-amber-500 uppercase tracking-wider text-xs flex items-center gap-1.5">
                 <Truck size={16} /> 7. Logística & Cálculo de Fretes ao Vivo (Mercado Envios / Melhor Envio)
               </h4>
-              <span className="badge-gold text-[10px] font-extrabold px-2.5 py-1 rounded-full shadow-sm flex items-center gap-1">
-                <Truck size={12} /> Cotação PAC, SEDEX & Jadlog
-              </span>
+              {isMelhorEnvioConfigured(meConfig) ? (
+                <span className="badge-emerald text-[10px] font-extrabold px-2.5 py-1 rounded-full shadow-sm flex items-center gap-1">
+                  <CheckCircle size={12} /> Cotação Real Configurada
+                </span>
+              ) : (
+                <span className="bg-amber-500/15 text-amber-500 border border-amber-500/30 text-[10px] font-extrabold px-2.5 py-1 rounded-full flex items-center gap-1">
+                  <AlertCircle size={12} /> Sem Token/CEP — Usando Tabela Fixa no Checkout
+                </span>
+              )}
             </div>
 
             <div className="bg-[var(--bg-surface-hover)] p-4 rounded-xl border border-[var(--border-color)] space-y-3">
@@ -2251,6 +2247,36 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
             <button type="submit" className="btn-gold py-3 px-8 font-bold text-xs shadow-lg flex items-center gap-2">
               <Save size={16} /> Salvar Todas as Configurações da Empresa
             </button>
+          </div>
+
+          {/* Zona de Perigo (Protegida por confirmação digitada) */}
+          <div className="mt-6 p-5 rounded-2xl border-2 border-red-500/30 bg-red-500/5 space-y-3">
+            <div className="flex items-center gap-2 text-red-500 font-extrabold text-xs uppercase tracking-wider">
+              <AlertCircle size={16} /> Zona de Perigo — Limpeza Completa do Banco
+            </div>
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              Esta ação apaga permanentemente todos os produtos, rascunhos, categorias e pedidos do sistema. Use apenas para reiniciar a operação do zero.
+            </p>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <input
+                type="text"
+                value={resetConfirmPhrase}
+                onChange={(e) => setResetConfirmPhrase(e.target.value)}
+                placeholder='Digite "ZERAR SISTEMA" para liberar'
+                className="input-field text-xs font-mono max-w-xs"
+              />
+              <button
+                type="button"
+                disabled={resetConfirmPhrase.trim().toUpperCase() !== 'ZERAR SISTEMA'}
+                onClick={async () => {
+                  await resetSystemForProduction();
+                  setResetConfirmPhrase('');
+                }}
+                className="bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed text-white py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all"
+              >
+                <Trash2 size={15} /> Confirmar e Zerar Sistema
+              </button>
+            </div>
           </div>
         </form>
       )}

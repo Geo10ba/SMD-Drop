@@ -19,6 +19,109 @@ import {
 } from 'lucide-react';
 import { DEFAULT_TERMS_OF_SERVICE, DEFAULT_PRIVACY_POLICY } from '../data/legalDocuments';
 
+function renderInlineFormatting(text) {
+  const parts = String(text || '').split(/(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={idx} className="font-bold text-[var(--text-main)]">{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <em key={idx} className="italic text-[var(--text-muted)]">{part.slice(1, -1)}</em>;
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code key={idx} className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-mono text-[11px]">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
+function FormattedLegalDocument({ content }) {
+  const lines = String(content || '').split(/\r?\n/);
+  const elements = [];
+  let listItems = [];
+
+  const flushList = (keyPrefix) => {
+    if (listItems.length > 0) {
+      elements.push(
+        <ul key={`${keyPrefix}-ul`} className="list-disc pl-5 space-y-1.5 text-[var(--text-main)]">
+          {listItems}
+        </ul>
+      );
+      listItems = [];
+    }
+  };
+
+  lines.forEach((rawLine, index) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(`empty-${index}`);
+      return;
+    }
+    if (line === '---') {
+      flushList(`hr-${index}`);
+      elements.push(<hr key={`hr-${index}`} className="border-[var(--border-color)] my-3" />);
+      return;
+    }
+    if (line.startsWith('#### ')) {
+      flushList(`h4-${index}`);
+      elements.push(
+        <h5 key={`h4-${index}`} className="text-xs font-extrabold text-[var(--text-main)] uppercase tracking-wide pt-2">
+          {renderInlineFormatting(line.slice(5))}
+        </h5>
+      );
+      return;
+    }
+    if (line.startsWith('### ')) {
+      flushList(`h3-${index}`);
+      elements.push(
+        <h4 key={`h3-${index}`} className="text-sm font-black text-amber-600 dark:text-amber-400 font-['Outfit'] pt-3">
+          {renderInlineFormatting(line.slice(4))}
+        </h4>
+      );
+      return;
+    }
+    if (line.startsWith('# ')) {
+      flushList(`h1-${index}`);
+      elements.push(
+        <h3 key={`h1-${index}`} className="text-base font-black text-[var(--text-main)] font-['Outfit']">
+          {renderInlineFormatting(line.slice(2))}
+        </h3>
+      );
+      return;
+    }
+    if (line.startsWith('* ') || line.startsWith('- ')) {
+      listItems.push(
+        <li key={`li-${index}`} className="leading-relaxed text-[var(--text-main)]">
+          {renderInlineFormatting(line.slice(2))}
+        </li>
+      );
+      return;
+    }
+    if (/^\d+\.\s+/.test(line)) {
+      flushList(`num-${index}`);
+      elements.push(
+        <p key={`p-${index}`} className="leading-relaxed text-[var(--text-main)] pl-2">
+          {renderInlineFormatting(line)}
+        </p>
+      );
+      return;
+    }
+    flushList(`p-${index}`);
+    elements.push(
+      <p key={`p-${index}`} className="leading-relaxed text-[var(--text-main)]">
+        {renderInlineFormatting(line)}
+      </p>
+    );
+  });
+
+  flushList('end');
+  return <div className="space-y-2.5">{elements}</div>;
+}
+
 export const LegalModal = ({ isOpen, onClose, mode = 'terms', type }) => {
   const { companySettings, showNotification } = useStore();
   const effectiveInitialMode = type || mode || 'terms';
@@ -237,19 +340,19 @@ export const LegalModal = ({ isOpen, onClose, mode = 'terms', type }) => {
         </div>
 
         {/* Legal Text Reader */}
-        <div className="flex-1 overflow-y-auto pr-2 space-y-4 text-xs leading-relaxed text-[var(--text-main)] font-sans border border-[var(--border-color)] bg-slate-900/30 p-4 sm:p-6 rounded-2xl">
-          <div className="max-w-none space-y-4 whitespace-pre-wrap font-sans text-slate-300 selection:bg-amber-500 selection:text-slate-950">
-            {filteredParagraphs}
+        <div className="flex-1 overflow-y-auto pr-2 space-y-4 text-xs leading-relaxed text-[var(--text-main)] font-sans border border-[var(--border-color)] bg-[var(--bg-surface-hover)] p-4 sm:p-6 rounded-2xl">
+          <div className="max-w-none font-sans text-[var(--text-main)] selection:bg-amber-500 selection:text-slate-950">
+            <FormattedLegalDocument content={filteredParagraphs} />
           </div>
         </div>
 
         {/* Footer Actions */}
         <div className="pt-3 border-t border-[var(--border-color)] flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0 mt-3">
-          <div className="text-[11px] text-slate-400 flex items-center gap-1.5">
+          <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5">
             <Info size={13} className="text-amber-500 shrink-0" />
             <span>
               Dúvidas jurídicas ou exercício de direitos LGPD? Contate nosso DPO em: 
-              <strong className="text-amber-400 ml-1">privacidade@smddrop.com.br</strong>
+              <strong className="text-amber-600 dark:text-amber-400 ml-1">privacidade@smddrop.com.br</strong>
             </span>
           </div>
 

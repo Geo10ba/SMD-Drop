@@ -272,9 +272,10 @@ export const StoreProvider = ({ children }) => {
         try {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            const repaired = parsed.map((m) => {
-              // Sincronização direta com a tabela do Gestor Pro CNC
-              if (m.id === 'mat-mdf-cru' || (m.name && m.name.toLowerCase().includes('mdf'))) {
+            const repairedRaw = parsed.map((m) => {
+              // Sincronização direta com a tabela do Gestor Pro CNC (apenas MDF Cru -> MDF 6mm)
+              const lowName = (m.name || '').trim().toLowerCase();
+              if (m.id === 'mat-mdf-cru' || lowName === 'mdf cru' || lowName === 'mdf 6mm') {
                 return {
                   ...m,
                   id: 'mat-mdf-cru',
@@ -325,6 +326,11 @@ export const StoreProvider = ({ children }) => {
                 isCustomEdited: isCustom
               };
             });
+            const dedupMap = new Map();
+            repairedRaw.forEach((item) => {
+              if (!dedupMap.has(item.id)) dedupMap.set(item.id, item);
+            });
+            const repaired = Array.from(dedupMap.values());
             localStorage.setItem('smd_materials', JSON.stringify(repaired));
             return repaired;
           }
@@ -474,6 +480,26 @@ export const StoreProvider = ({ children }) => {
       }
     }
     return [];
+  });
+
+  const [isInitialLoading, setIsInitialLoading] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('smd_products');
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return false;
+        } catch {}
+      }
+    }
+    return true;
+  });
+
+  const [isSettingsLoaded, setIsSettingsLoaded] = useState(() => {
+    if (typeof window !== 'undefined') {
+      return Boolean(localStorage.getItem('smd_company_settings'));
+    }
+    return false;
   });
 
   const setProducts = (prods) => {
@@ -1234,7 +1260,11 @@ export const StoreProvider = ({ children }) => {
   useEffect(() => {
     const fetchSupabaseData = async () => {
       const client = getSupabaseClient();
-      if (!client) return;
+      if (!client) {
+        setIsInitialLoading(false);
+        setIsSettingsLoaded(true);
+        return;
+      }
 
       try {
         // 1. Fetch Categories from Supabase
@@ -1387,15 +1417,15 @@ export const StoreProvider = ({ children }) => {
               heroSettings: (() => {
                 const defaultHero = {
                   enabled: true,
-                  badge: "OPORTUNIDADE DE RENDA EXTRA • FABRICAÇÃO PRÓPRIA B2B",
-                  title: "Venda Produtos de Acrílico & Neon LED Sem Estoque e Lucre de R$ 3.000 a R$ 15.000/mês!",
-                  subtitle: "A fábrica SMD Drop cuida de tudo para você: nós produzimos sob medida, embalamos em caixa neutra e despachamos direto para o seu cliente final com a sua etiqueta do Mercado Livre, Shopee ou Amazon.",
-                  ctaText: "✨ Criar Conta Grátis e Liberar Atacado em 30s →",
+                  badge: "FABRICAÇÃO PRÓPRIA B2B • ENVIO EM 24H A 72H",
+                  title: "Venda Relógios, Quadros e Decoração em MDF Sem Estoque!",
+                  subtitle: "A fábrica produz sob demanda, embala em caixa neutra e despacha direto para o seu cliente final com a sua etiqueta do Mercado Livre, Shopee ou Amazon.",
+                  ctaText: "✨ Criar Conta Grátis e Liberar Atacado →",
                   bullet1Title: "Zero Estoque",
                   bullet1Subtitle: "Só pague após vender",
                   bullet2Title: "Envio Cego Neutro",
                   bullet2Subtitle: "Sua marca na etiqueta",
-                  bullet3Title: "Margem de 300%",
+                  bullet3Title: "Margem de 40% a 150%",
                   bullet3Subtitle: "Preços direto de fábrica"
                 };
                 const fetchedHero = s.hero_settings
@@ -1411,6 +1441,7 @@ export const StoreProvider = ({ children }) => {
             }
             return mergedSettings;
           });
+          setIsSettingsLoaded(true);
 
           if (s.items_per_row) {
             setItemsPerRowState(Number(s.items_per_row));
@@ -1425,8 +1456,9 @@ export const StoreProvider = ({ children }) => {
         // 5. Fetch Materials from Supabase
         const { data: dbMaterials, error: matErr } = await client.from('materials').select('*');
         if (!matErr && dbMaterials && dbMaterials.length > 0) {
-          const normalizedMats = dbMaterials.map((m) => {
-            if (m.id === 'mat-mdf-cru' || (m.name && m.name.toLowerCase().includes('mdf'))) {
+          const normalizedMatsRaw = dbMaterials.map((m) => {
+            const lowMatName = (m.name || '').trim().toLowerCase();
+            if (m.id === 'mat-mdf-cru' || lowMatName === 'mdf cru' || lowMatName === 'mdf 6mm') {
               return {
                 id: 'mat-mdf-cru',
                 name: 'MDF 6mm',
@@ -1436,6 +1468,19 @@ export const StoreProvider = ({ children }) => {
                 style: 'madeira',
                 leadTimeDays: 2,
                 description: 'MDF 6mm Industrial (Chapa 1800x1200mm a R$ 150). Padrão Gestor Pro CNC.',
+                isCustomEdited: false
+              };
+            }
+            if (m.id === 'mat-mdf-pvc-pintado') {
+              return {
+                id: 'mat-mdf-pvc-pintado',
+                name: 'MDF 6mm ou PVC Pintado',
+                factoryCostPerM2: 94.44,
+                wholesalePricePerM2: 155.00,
+                suggestedPricePerM2: 295.00,
+                style: 'preto',
+                leadTimeDays: 3,
+                description: 'Personalizado com pintura laca/esmalte e acabamento fosco ou brilhante.',
                 isCustomEdited: false
               };
             }
@@ -1464,6 +1509,11 @@ export const StoreProvider = ({ children }) => {
               isCustomEdited: isCustom
             };
           });
+          const matsMap = new Map();
+          normalizedMatsRaw.forEach((mat) => {
+            if (!matsMap.has(mat.id)) matsMap.set(mat.id, mat);
+          });
+          const normalizedMats = Array.from(matsMap.values());
           setMaterialsState(normalizedMats);
           if (typeof window !== 'undefined') localStorage.setItem('smd_materials', JSON.stringify(normalizedMats));
         }
@@ -1493,6 +1543,9 @@ export const StoreProvider = ({ children }) => {
         }
       } catch (err) {
         console.warn('[Supabase Sync Hydration Error]:', err);
+      } finally {
+        setIsInitialLoading(false);
+        setIsSettingsLoaded(true);
       }
     };
 
@@ -2388,36 +2441,32 @@ export const StoreProvider = ({ children }) => {
   // Company Settings & Legal Shielding (Configurable by Admin)
   const [companySettings, setCompanySettingsState] = useState(() => {
     const defaultSettings = {
-      name: "SMD Drop",
+      name: "Ponto SMD",
       subtitle: "Plataforma Fabril de Dropshipping & Produtos sob Medida",
-      cnpj: "45.109.892/0001-99",
-      phone: "(11) 98765-4321",
-      email: "contato@smddrop.com.br",
-      address: "Av. Industrial Fabril, 1500 - Galpão 4 - São Paulo, SP",
+      cnpj: "",
+      phone: "",
+      email: "",
+      address: "",
       socialLinks: {
-        instagram: "https://instagram.com/smddrop",
-        facebook: "https://facebook.com/smddrop",
-        whatsapp: "https://wa.me/5511987654321",
-        youtube: "https://youtube.com/@smddrop"
+        instagram: "",
+        facebook: "",
+        whatsapp: "",
+        youtube: ""
       },
       heroSettings: {
         enabled: true,
-        badge: "OPORTUNIDADE DE RENDA EXTRA • FABRICAÇÃO PRÓPRIA B2B",
-        title: "Venda Produtos de Acrílico & Neon LED Sem Estoque e Lucre de R$ 3.000 a R$ 15.000/mês!",
-        subtitle: "A fábrica SMD Drop cuida de tudo para você: nós produzimos sob medida, embalamos em caixa neutra e despachamos direto para o seu cliente final com a sua etiqueta do Mercado Livre, Shopee ou Amazon.",
-        ctaText: "✨ Criar Conta Grátis e Liberar Atacado em 30s →",
+        badge: "FABRICAÇÃO PRÓPRIA B2B • ENVIO EM 24H A 72H",
+        title: "Venda Relógios, Quadros e Decoração em MDF Sem Estoque!",
+        subtitle: "A fábrica produz sob demanda, embala em caixa neutra e despacha direto para o seu cliente final com a sua etiqueta do Mercado Livre, Shopee ou Amazon.",
+        ctaText: "✨ Criar Conta Grátis e Liberar Atacado →",
         bullet1Title: "Zero Estoque",
         bullet1Subtitle: "Só pague após vender",
         bullet2Title: "Envio Cego Neutro",
         bullet2Subtitle: "Sua marca na etiqueta",
-        bullet3Title: "Margem de 300%",
+        bullet3Title: "Margem de 40% a 150%",
         bullet3Subtitle: "Preços direto de fábrica"
       },
-      mySites: [
-        { title: "Loja Oficial SMD Drop", url: "https://smddrop.com.br" },
-        { title: "Portal de Atacado Fabril", url: "https://atacado.smddrop.com.br" },
-        { title: "Catálogo Acrílico & Neon", url: "https://acrilico.smddrop.com.br" }
-      ],
+      mySites: [],
       monthlyFixedCost: 15000,
       taxRatePct: 5,
       machineHourlyRate: 46.85,
@@ -2542,6 +2591,8 @@ export const StoreProvider = ({ children }) => {
         removeFont,
         restoreFonts,
         products,
+        isInitialLoading,
+        isSettingsLoaded,
         addProduct,
         importShopeeProducts,
         activateProduct,

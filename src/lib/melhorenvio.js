@@ -105,6 +105,12 @@ export async function testMelhorEnvioToken(tokenOverride, sandboxOverride) {
   }
 }
 
+export function isMelhorEnvioConfigured(configOverride) {
+  const config = configOverride || getMelhorEnvioConfig();
+  const cleanOrigin = String(config.originPostalCode || "").replace(/\D/g, "");
+  return Boolean(config.enabled && config.token && config.token.trim().length > 10 && cleanOrigin.length === 8);
+}
+
 /**
  * Calcula o frete em tempo real via API do Mercado Envios / Melhor Envio
  */
@@ -113,10 +119,10 @@ export async function calculateMelhorEnvioShipping(payload) {
   const cleanDestCep = (payload.toPostalCode || "").replace(/\D/g, "");
 
   if (cleanDestCep.length < 8) {
-    return { success: false, options: [], error: "CEP de destino inválido." };
+    return { success: false, options: [], isEstimated: true, error: "CEP de destino inválido." };
   }
 
-  const cleanOriginCep = config.originPostalCode.replace(/\D/g, "") || "01001000";
+  const cleanOriginCep = config.originPostalCode.replace(/\D/g, "");
   const baseUrl = getMelhorEnvioBaseUrl();
 
   const formattedProducts = (payload.items && payload.items.length > 0 ? payload.items : [{ price: payload.subtotal || 89, quantity: 1 }]).map(
@@ -131,8 +137,8 @@ export async function calculateMelhorEnvioShipping(payload) {
     })
   );
 
-  // Se o token estiver configurado e o Mercado Envios habilitado, faz chamada real à API
-  if (config.enabled && config.token) {
+  // Se o token e CEP de origem estiverem configurados e habilitados, faz chamada real à API
+  if (isMelhorEnvioConfigured(config)) {
     try {
       const response = await fetchWithCorsFallback(`${baseUrl}/api/v2/me/shipment/calculate`, {
         method: "POST",
@@ -182,47 +188,49 @@ export async function calculateMelhorEnvioShipping(payload) {
           });
 
         if (validOptions.length > 0) {
-          return { success: true, options: validOptions };
+          return { success: true, options: validOptions, isEstimated: false };
         }
       }
     } catch (err) {
-      console.warn("Falha na chamada direta à API do Mercado Envios, gerando estimativa inteligente...", err);
+      console.warn("Falha na chamada direta à API do Mercado Envios, usando tabela estimada...", err);
     }
   }
 
-  // Cotação em tempo real com algoritmo inteligente baseado na localização (fallback)
+  // Cotação estimada por tabela fixa fabril quando a API do Melhor Envio não está configurada
   const isStateSP = cleanDestCep.startsWith("0") || cleanDestCep.startsWith("1");
-  const basePacPrice = isStateSP ? 14.9 : 24.9;
-  const baseSedexPrice = isStateSP ? 22.9 : 38.9;
+  const basePacPrice = isStateSP ? 18.9 : 24.9;
+  const baseSedexPrice = isStateSP ? 26.9 : 38.9;
 
   const fallbackOptions = [
     {
       id: 1,
-      name: "Mercado Envios / Correios — PAC",
+      name: "Correios PAC (Frete Fixo Fabril)",
       company: {
         id: 1,
-        name: "Mercado Envios",
+        name: "Tabela Fabril",
         picture: "https://www.melhorenvio.com.br/images/shipping-companies/correios.png",
       },
       price: basePacPrice,
       customPrice: basePacPrice,
       discount: 0,
       deliveryTime: isStateSP ? 4 : 7,
+      isEstimated: true,
     },
     {
       id: 2,
-      name: "Mercado Envios / Correios — SEDEX",
+      name: "Correios SEDEX (Frete Fixo Fabril)",
       company: {
         id: 1,
-        name: "Mercado Envios",
+        name: "Tabela Fabril",
         picture: "https://www.melhorenvio.com.br/images/shipping-companies/correios.png",
       },
       price: baseSedexPrice,
       customPrice: baseSedexPrice,
       discount: 0,
       deliveryTime: isStateSP ? 2 : 3,
+      isEstimated: true,
     },
   ];
 
-  return { success: true, options: fallbackOptions };
+  return { success: true, options: fallbackOptions, isEstimated: true };
 }
