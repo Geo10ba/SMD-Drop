@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { initialProducts } from '../data/initialProducts';
 import { 
   getSupabaseClient, 
@@ -501,6 +501,8 @@ export const StoreProvider = ({ children }) => {
     }
     return false;
   });
+
+  const pendingDeleteIdsRef = useRef(new Set());
 
   const setProducts = (prods) => {
     setProductsState((prev) => {
@@ -1291,39 +1293,14 @@ export const StoreProvider = ({ children }) => {
           dbProducts = fallbackRes.data;
           prodErr = fallbackRes.error;
         }
-        const savedLocal = typeof window !== 'undefined' ? localStorage.getItem('smd_products') : null;
-        let localProds = [];
-        if (savedLocal) {
-          try {
-            const parsed = JSON.parse(savedLocal);
-            if (Array.isArray(parsed)) localProds = parsed;
-          } catch (e) {}
-        }
-
-        if (!prodErr && dbProducts) {
-          const dbNormalized = dbProducts.map((p) => deserializeProductFromSupabase(p));
-          const mergedProdsMap = new Map();
-
-          dbNormalized.forEach(p => mergedProdsMap.set(p.id, p));
-
-          localProds.forEach(lp => {
-            if (!mergedProdsMap.has(lp.id)) {
-              mergedProdsMap.set(lp.id, lp);
-              safeSyncProductToSupabase(lp);
-            } else {
-              const existingInDb = mergedProdsMap.get(lp.id);
-              if (lp.status === 'approved' && existingInDb.status !== 'approved') {
-                const updated = { ...existingInDb, ...lp, status: 'approved' };
-                mergedProdsMap.set(lp.id, updated);
-                safeSyncProductToSupabase(updated);
-              }
-            }
-          });
-
-          const finalMergedProducts = Array.from(mergedProdsMap.values());
-          setProductsState(finalMergedProducts);
+        if (!prodErr && Array.isArray(dbProducts)) {
+          // O banco Supabase é a fonte da verdade: nunca ressuscita produtos do localStorage ausentes no banco
+          const finalProducts = dbProducts
+            .map((p) => deserializeProductFromSupabase(p))
+            .filter((p) => !pendingDeleteIdsRef.current.has(p.id));
+          setProductsState(finalProducts);
           if (typeof window !== 'undefined') {
-            localStorage.setItem('smd_products', JSON.stringify(finalMergedProducts));
+            localStorage.setItem('smd_products', JSON.stringify(finalProducts));
           }
         }
 
@@ -2385,13 +2362,42 @@ export const StoreProvider = ({ children }) => {
     showNotification(`Produto atualizado com sucesso!`);
   };
 
-  const deleteProduct = (productId) => {
-    setProducts((prev) => prev.filter((p) => p.id !== productId));
-    showNotification('Produto removido do catálogo.');
+  const deleteProduct = async (productId) => {
+    let removedProduct = null;
+    pendingDeleteIdsRef.current.add(productId);
+
+    setProducts((prev) => {
+      removedProduct = prev.find((p) => p.id === productId) || null;
+      return prev.filter((p) => p.id !== productId);
+    });
+    setPendingProducts((prev) => prev.filter((p) => p.id !== productId));
 
     const client = getSupabaseClient();
-    if (client) {
-      client.from('products').delete().eq('id', productId).then(() => {});
+    if (!client) {
+      pendingDeleteIdsRef.current.delete(productId);
+      showNotification('Produto removido do catálogo.');
+      return true;
+    }
+
+    try {
+      const { error } = await client.from('products').delete().eq('id', productId);
+      if (error) {
+        if (removedProduct) {
+          setProducts((prev) => (prev.some((p) => p.id === productId) ? prev : [removedProduct, ...prev]));
+        }
+        showNotification(`Não foi possível excluir no banco: ${error.message}`, 'error');
+        return false;
+      }
+      showNotification('Produto removido definitivamente do catálogo.');
+      return true;
+    } catch (err) {
+      if (removedProduct) {
+        setProducts((prev) => (prev.some((p) => p.id === productId) ? prev : [removedProduct, ...prev]));
+      }
+      showNotification(`Erro de rede ao excluir produto: ${err.message}`, 'error');
+      return false;
+    } finally {
+      pendingDeleteIdsRef.current.delete(productId);
     }
   };
 
@@ -2530,17 +2536,45 @@ export const StoreProvider = ({ children }) => {
     showNotification(`📦 ${productIds.length} produto(s) movido(s) para Rascunho!`, 'gold');
   };
 
-  const deleteSelectedDrafts = (productIds) => {
-    if (!Array.isArray(productIds) || productIds.length === 0) return;
+  const deleteSelectedDrafts = async (productIds) => {
+    if (!Array.isArray(productIds) || productIds.length === 0) return false;
     const idSet = new Set(productIds);
+    let removedItems = [];
+    productIds.forEach((id) => pendingDeleteIdsRef.current.add(id));
 
-    setProducts((prev) => prev.filter((p) => !idSet.has(p.id)));
+    setProducts((prev) => {
+      removedItems = prev.filter((p) => idSet.has(p.id));
+      return prev.filter((p) => !idSet.has(p.id));
+    });
+    setPendingProducts((prev) => prev.filter((p) => !idSet.has(p.id)));
 
     const client = getSupabaseClient();
-    if (client) {
-      client.from('products').delete().in('id', productIds).then(() => {});
+    if (!client) {
+      productIds.forEach((id) => pendingDeleteIdsRef.current.delete(id));
+      showNotification(`🗑️ ${productIds.length} rascunho(s) removido(s).`);
+      return true;
     }
-    showNotification(`🗑️ ${productIds.length} rascunho(s) removido(s).`);
+
+    try {
+      const { error } = await client.from('products').delete().in('id', productIds);
+      if (error) {
+        if (removedItems.length > 0) {
+          setProducts((prev) => [...removedItems, ...prev]);
+        }
+        showNotification(`Erro ao excluir rascunhos no banco: ${error.message}`, 'error');
+        return false;
+      }
+      showNotification(`🗑️ ${productIds.length} rascunho(s) removido(s) definitivamente.`);
+      return true;
+    } catch (err) {
+      if (removedItems.length > 0) {
+        setProducts((prev) => [...removedItems, ...prev]);
+      }
+      showNotification(`Erro de rede ao excluir rascunhos: ${err.message}`, 'error');
+      return false;
+    } finally {
+      productIds.forEach((id) => pendingDeleteIdsRef.current.delete(id));
+    }
   };
 
   // Items Per Page Setting (Configured by Factory Admin)
