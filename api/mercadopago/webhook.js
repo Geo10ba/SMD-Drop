@@ -7,9 +7,9 @@ import { getSupabaseServerConfig } from '../_lib/auth.js';
  * para "em_producao" no Supabase automaticamente.
  */
 
-function verifyMercadoPagoSignature(req, paymentId) {
+export function verifyMercadoPagoSignature(req, paymentId) {
   const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
-  if (!secret) return true; // Se não configurado, confia na consulta direta à API MP abaixo
+  if (!secret) return false;
 
   const xSignature = req.headers?.['x-signature'];
   const xRequestId = req.headers?.['x-request-id'];
@@ -24,8 +24,11 @@ function verifyMercadoPagoSignature(req, paymentId) {
   if (!parts.ts || !parts.v1) return false;
 
   const manifest = `id:${paymentId};request-id:${xRequestId};ts:${parts.ts};`;
-  const hmac = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
-  return crypto.timingSafeEqual(Buffer.from(hmac), Buffer.from(parts.v1));
+  const hmacBuf = Buffer.from(crypto.createHmac('sha256', secret).update(manifest).digest('hex'), 'utf8');
+  const sigBuf = Buffer.from(String(parts.v1), 'utf8');
+  if (hmacBuf.length !== sigBuf.length) return false;
+
+  return crypto.timingSafeEqual(hmacBuf, sigBuf);
 }
 
 export default async function handler(req, res) {
@@ -44,6 +47,10 @@ export default async function handler(req, res) {
     if (!paymentId || (topic && !topic.includes('payment'))) {
       // Retorna 200 para eventos não relacionados a pagamento
       return res.status(200).json({ received: true, ignored: true });
+    }
+
+    if (!process.env.MERCADOPAGO_WEBHOOK_SECRET) {
+      return res.status(500).json({ error: 'MERCADOPAGO_WEBHOOK_SECRET não configurado no servidor.' });
     }
 
     if (!verifyMercadoPagoSignature(req, paymentId)) {
@@ -94,6 +101,31 @@ export default async function handler(req, res) {
         }
       } else {
         const orderId = externalRef.replace('order-', '').replace('ORD-MP-', 'ORD-');
+        const paidAmount = Number(payment.transaction_amount || 0);
+
+        const orderLookupRes = await fetch(
+          `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&select=id,total,payment_status`,
+          {
+            headers: {
+              apikey: supabaseKey,
+              Authorization: `Bearer ${supabaseKey}`,
+            },
+          }
+        );
+
+        const existingOrders = orderLookupRes.ok ? await orderLookupRes.json() : [];
+        const existingOrder = Array.isArray(existingOrders) ? existingOrders[0] : null;
+        if (!existingOrder) {
+          console.warn(`[Mercado Pago Webhook] Pedido ${orderId} não encontrado no Supabase.`);
+          return res.status(200).json({ received: true, warning: 'Order not found' });
+        }
+
+        if (paidAmount + 0.05 < Number(existingOrder.total || 0)) {
+          console.warn(
+            `[Mercado Pago Webhook] Valor divergente para ${orderId}: pago=${paidAmount}, esperado=${existingOrder.total}`
+          );
+          return res.status(400).json({ error: 'Valor pago inferior ao total do pedido.' });
+        }
 
         const updateRes = await fetch(`${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}`, {
           method: 'PATCH',
@@ -105,6 +137,8 @@ export default async function handler(req, res) {
           },
           body: JSON.stringify({
             status: 'em_producao',
+            payment_status: 'paid',
+            paid_at: payment.date_approved || new Date().toISOString(),
           }),
         });
 

@@ -8,6 +8,7 @@ import { formatBRL, pluralize, formatFactoryStock } from '../../utils/formatters
 import { generateMarketingContent } from '../../lib/smdAssistIa';
 import { downloadShopeeMassCreationCSV, saveCustomShopeeTemplate, getCustomShopeeTemplateMeta, clearCustomShopeeTemplate } from '../../lib/shopeeExporter';
 import { downloadMarketplaceCSV } from '../../lib/marketplaceExporters';
+import { SALES_CHANNELS, calculateRealProfit } from '../../utils/channelPricing';
 
 export const MediaKitModal = ({ product, onClose, onOpenRegister }) => {
   const { showNotification, currentUser } = useStore();
@@ -258,6 +259,37 @@ export const MediaKitModal = ({ product, onClose, onOpenRegister }) => {
                     <span className="font-mono font-bold text-[var(--text-main)]">{product.ncm || "3926.90.90"}</span>
                   </div>
                 </div>
+
+                {isAuthenticated && Number(product.wholesalePrice) > 0 && Number(product.suggestedRetailPrice) > 0 && (
+                  <div className="bg-[var(--bg-surface-hover)] p-3 rounded-xl border border-[var(--border-color)] space-y-2 text-xs">
+                    <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-1.5">
+                      <span className="font-bold text-[var(--text-main)] uppercase text-[10px] tracking-wider">
+                        Margem Líquida por Canal
+                      </span>
+                      <span className="text-[10px] text-[var(--text-muted)] font-mono">
+                        Venda {formatBRL(product.suggestedRetailPrice)}
+                      </span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {['shopee_fge', 'ml_classic', 'ml_premium', 'direct_sale'].map((chId) => {
+                        const channel = SALES_CHANNELS[chId];
+                        const dre = calculateRealProfit({
+                          wholesaleCost: Number(product.wholesalePrice),
+                          salePrice: Number(product.suggestedRetailPrice),
+                          channelId: chId
+                        });
+                        return (
+                          <div key={chId} className="flex items-center justify-between text-[11px]">
+                            <span className="text-[var(--text-muted)] truncate pr-2">{channel.badge}</span>
+                            <span className={`font-mono font-bold shrink-0 ${dre.isLoss ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                              {formatBRL(dre.netProfit)} ({dre.netMarginPct.toFixed(1)}%)
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Individual Shopee Export Button */}
                 <div className="space-y-1.5">

@@ -1267,6 +1267,9 @@ export const StoreProvider = ({ children }) => {
       }
 
       try {
+        // 0. Verificar sessão autenticada antes de consultar tabelas/views
+        const cloudUser = await getCurrentSupabaseUser();
+
         // 1. Fetch Categories from Supabase
         const { data: dbCategories, error: catErr } = await client.from('categories').select('*');
         if (!catErr && dbCategories && dbCategories.length > 0) {
@@ -1280,8 +1283,14 @@ export const StoreProvider = ({ children }) => {
           });
         }
 
-        // 2. Fetch Products from Supabase (Smart Merge to preserve local activations & drafts)
-        const { data: dbProducts, error: prodErr } = await client.from('products').select('*');
+        // 2. Fetch Products from Supabase (usa view segura products_public quando deslogado)
+        const primaryProductsSource = cloudUser ? 'products' : 'products_public';
+        let { data: dbProducts, error: prodErr } = await client.from(primaryProductsSource).select('*');
+        if (prodErr && primaryProductsSource === 'products_public') {
+          const fallbackRes = await client.from('products').select('*');
+          dbProducts = fallbackRes.data;
+          prodErr = fallbackRes.error;
+        }
         const savedLocal = typeof window !== 'undefined' ? localStorage.getItem('smd_products') : null;
         let localProds = [];
         if (savedLocal) {
@@ -1348,8 +1357,7 @@ export const StoreProvider = ({ children }) => {
           }
         }
 
-        // 3.5. Checar sessão ativa, saldo da carteira e histórico no Supabase
-        const cloudUser = await getCurrentSupabaseUser();
+        // 3.5. Hidratar perfil do usuário autenticado, carteira e extrato
         if (cloudUser) {
           setCurrentUserState(cloudUser);
           if (typeof window !== 'undefined') {
@@ -1453,8 +1461,14 @@ export const StoreProvider = ({ children }) => {
           }
         }
 
-        // 5. Fetch Materials from Supabase
-        const { data: dbMaterials, error: matErr } = await client.from('materials').select('*');
+        // 5. Fetch Materials from Supabase (usa view segura materials_public quando deslogado)
+        const primaryMaterialsSource = cloudUser ? 'materials' : 'materials_public';
+        let { data: dbMaterials, error: matErr } = await client.from(primaryMaterialsSource).select('*');
+        if (matErr && primaryMaterialsSource === 'materials_public') {
+          const fallbackMatRes = await client.from('materials').select('*');
+          dbMaterials = fallbackMatRes.data;
+          matErr = fallbackMatRes.error;
+        }
         if (!matErr && dbMaterials && dbMaterials.length > 0) {
           const normalizedMatsRaw = dbMaterials.map((m) => {
             const lowMatName = (m.name || '').trim().toLowerCase();
@@ -1462,8 +1476,8 @@ export const StoreProvider = ({ children }) => {
               return {
                 id: 'mat-mdf-cru',
                 name: 'MDF 6mm',
-                factoryCostPerM2: 69.44,
-                wholesalePricePerM2: 115.00,
+                factoryCostPerM2: cloudUser?.role === 'admin' ? 69.44 : 0,
+                wholesalePricePerM2: cloudUser ? 115.00 : 0,
                 suggestedPricePerM2: 180.00,
                 style: 'madeira',
                 leadTimeDays: 2,
@@ -1475,8 +1489,8 @@ export const StoreProvider = ({ children }) => {
               return {
                 id: 'mat-mdf-pvc-pintado',
                 name: 'MDF 6mm ou PVC Pintado',
-                factoryCostPerM2: 94.44,
-                wholesalePricePerM2: 155.00,
+                factoryCostPerM2: cloudUser?.role === 'admin' ? 94.44 : 0,
+                wholesalePricePerM2: cloudUser ? 155.00 : 0,
                 suggestedPricePerM2: 295.00,
                 style: 'preto',
                 leadTimeDays: 3,
@@ -1490,19 +1504,22 @@ export const StoreProvider = ({ children }) => {
             );
             let cost = m.factory_cost_per_m2 !== null && m.factory_cost_per_m2 !== undefined ? Number(m.factory_cost_per_m2) : 0;
             const isCustom = Boolean(m.is_custom_edited || m.isCustomEdited);
-            if (!isCustom && match) {
+            if (!isCustom && match && cloudUser?.role === 'admin') {
               if (cost === 0 || cost === 35 || (cost === 180 && match.factoryCostPerM2 !== 180)) {
                 cost = match.factoryCostPerM2;
               }
             }
-            if (cost === 0) cost = match?.factoryCostPerM2 || 102.66;
+            if (cost === 0 && cloudUser?.role === 'admin') cost = match?.factoryCostPerM2 || 102.66;
 
             return {
               id: m.id,
               name: m.name,
-              factoryCostPerM2: cost,
-              wholesalePricePerM2: m.wholesale_price_per_m2 !== null && m.wholesale_price_per_m2 !== undefined ? Number(m.wholesale_price_per_m2) : (match?.wholesalePricePerM2 || 530),
-              suggestedPricePerM2: m.suggested_price_per_m2 !== null && m.suggested_price_per_m2 !== undefined ? Number(m.suggested_price_per_m2) : (match?.suggestedPricePerM2 || 800),
+              factoryCostPerM2: cloudUser?.role === 'admin' ? cost : 0,
+              wholesalePricePerM2:
+                m.wholesale_price_per_m2 !== null && m.wholesale_price_per_m2 !== undefined
+                  ? Number(m.wholesale_price_per_m2)
+                  : (cloudUser ? (match?.wholesalePricePerM2 || 0) : 0),
+              suggestedPricePerM2: m.suggested_price_per_m2 !== null && m.suggested_price_per_m2 !== undefined ? Number(m.suggested_price_per_m2) : (match?.suggestedPricePerM2 || 0),
               style: m.style || match?.style || 'dourado',
               leadTimeDays: Number(m.lead_time_days ?? match?.leadTimeDays ?? 3),
               description: m.description || match?.description || '',
@@ -1891,59 +1908,155 @@ export const StoreProvider = ({ children }) => {
     const isWalletPay = (orderData.paymentMethod || '').toLowerCase().includes('carteira') || 
                         (orderData.paymentMethod || '').toLowerCase().includes('wallet');
 
-    if (isWalletPay) {
-      const totalToPay = Number(orderData.total || orderData.wholesaleTotal || 0);
-      const debited = await deductWalletFunds({
-        amount: totalToPay,
-        orderId: newOrder.id,
-        description: `Débito Pedido ${newOrder.id} (${newOrder.marketplace || 'Envio Direto'})`
-      });
-      if (!debited) {
-        return null;
+    // Tenta criação transacional autoritativa no servidor (recalcula preços do catálogo + debita carteira atomicamente)
+    const client = getSupabaseClient();
+    let authoritativeOrder = null;
+    let shouldUseClientFallback = true;
+
+    if (client && currentUser?.id) {
+      try {
+        const { data: { session } } = await client.auth.getSession();
+        if (session?.user) {
+          const customerAddressPayload = {
+            customerName: orderData.dispatchMode === 'marketplace_label'
+              ? `Conforme Etiqueta (${orderData.marketplace || 'Marketplace'})`
+              : (orderData.customerName || orderData.customerData?.name || 'Cliente Final'),
+            customerCpf: orderData.customerCpf || orderData.customerData?.cpf || null,
+            customerAddress: orderData.customerAddress || orderData.customerData?.address || 'Endereço',
+            customerCity: orderData.customerCity || orderData.customerData?.city || 'São Paulo',
+            customerState: orderData.customerState || orderData.customerData?.state || 'SP',
+            customerZip: orderData.customerZip || orderData.customerData?.zip || '01000-000'
+          };
+
+          const { data: rpcResult, error: rpcErr } = await client.rpc('create_reseller_order', {
+            p_items: (orderData.items || cart || []).map((item) => ({
+              productId: item.productId || item.id,
+              title: item.title,
+              pricingType: item.pricingType || 'fixed',
+              quantity: Number(item.quantity) || 1,
+              variationId: item.variationId || item.selectedVariation?.id || null,
+              finishOption: item.finishOption || item.selectedVariation?.name || null,
+              widthCm: item.widthCm || item.dimensions?.width || null,
+              heightCm: item.heightCm || item.dimensions?.height || null,
+              materialId: item.materialId || null,
+              vectorFileUrl: item.vectorFileUrl || item.vectorFile || null,
+              customSellingPrice: item.customSellingPrice || item.suggestedRetailPrice || null
+            })),
+            p_dispatch_mode: orderData.dispatchMode || 'marketplace_label',
+            p_marketplace: orderData.marketplace || null,
+            p_label_pdf_url: orderData.labelPdf || null,
+            p_vector_file_url: orderData.vectorFileUrl || null,
+            p_customer_name: customerAddressPayload.customerName,
+            p_customer_cpf: customerAddressPayload.customerCpf,
+            p_customer_address: customerAddressPayload.customerAddress,
+            p_customer_city: customerAddressPayload.customerCity,
+            p_customer_state: customerAddressPayload.customerState,
+            p_customer_zip: customerAddressPayload.customerZip,
+            p_shipping_total: Number(orderData.shippingTotal) || 0,
+            p_payment_method: orderData.paymentMethod || 'pix',
+            p_fiscal_data: fiscalData,
+            p_notes: orderData.notes || null
+          });
+
+          if (!rpcErr && rpcResult?.order) {
+            shouldUseClientFallback = false;
+            const dbOrd = rpcResult.order;
+            authoritativeOrder = {
+              ...orderData,
+              id: dbOrd.id,
+              resellerName: dbOrd.reseller_name || newOrder.resellerName,
+              resellerEmail: dbOrd.reseller_email || newOrder.resellerEmail,
+              wholesaleTotal: Number(dbOrd.wholesale_total ?? newOrder.wholesaleTotal) || 0,
+              shippingTotal: Number(dbOrd.shipping_total ?? newOrder.shippingTotal) || 0,
+              mercadoPagoFee: Number(dbOrd.mercado_pago_fee ?? newOrder.mercadoPagoFee) || 0,
+              total: Number(dbOrd.total ?? newOrder.total) || 0,
+              status: dbOrd.status || newOrder.status,
+              paymentStatus: dbOrd.payment_status || 'pending',
+              timeline: Array.isArray(dbOrd.timeline) ? dbOrd.timeline : newOrder.timeline,
+              items: Array.isArray(dbOrd.items) ? dbOrd.items : newOrder.items,
+              createdAt: dbOrd.created_at || newOrder.createdAt,
+              fiscalData: dbOrd.fiscal_data || fiscalData
+            };
+            if (typeof rpcResult.walletBalance === 'number') {
+              setWalletBalanceState(rpcResult.walletBalance);
+              if (typeof window !== 'undefined') {
+                localStorage.setItem('smd_wallet_balance', String(rpcResult.walletBalance));
+              }
+            }
+          } else if (rpcErr) {
+            const errCode = rpcErr.code || '';
+            const isMissingRpc = errCode === 'PGRST202' || errCode === '42883' || (rpcErr.message || '').includes('does not exist');
+            if (!isMissingRpc) {
+              showNotification(`Erro ao criar pedido: ${rpcErr.message || 'Falha na validação do servidor.'}`, 'error');
+              return null;
+            }
+            console.warn('[create_reseller_order] RPC ainda não publicado no Supabase; usando fluxo legado.', rpcErr.message);
+          }
+        }
+      } catch (rpcException) {
+        console.warn('[create_reseller_order] Exceção RPC:', rpcException);
       }
     }
 
-    setOrders((prev) => [newOrder, ...prev]);
-    clearCart();
-    showNotification(`Pedido ${newOrder.id} enviado para a fábrica!`, 'gold');
+    if (shouldUseClientFallback) {
+      if (isWalletPay) {
+        const totalToPay = Number(orderData.total || orderData.wholesaleTotal || 0);
+        const debited = await deductWalletFunds({
+          amount: totalToPay,
+          orderId: newOrder.id,
+          description: `Débito Pedido ${newOrder.id} (${newOrder.marketplace || 'Envio Direto'})`
+        });
+        if (!debited) {
+          return null;
+        }
+      }
+      authoritativeOrder = newOrder;
 
-    // Sync to Supabase
-    syncToSupabase('orders', {
-      id: newOrder.id,
-      reseller_name: newOrder.resellerName,
-      reseller_email: newOrder.resellerEmail,
-      wholesale_total: Number(newOrder.wholesaleTotal) || 0,
-      shipping_total: Number(newOrder.shippingTotal) || 0,
-      total: Number(newOrder.total ?? newOrder.wholesaleTotal) || 0,
-      status: newOrder.status,
-      dispatch_mode: orderData.dispatchMode || 'marketplace_label',
-      marketplace: orderData.marketplace || null,
-      tracking_code: newOrder.trackingCode || null,
-      label_pdf_url: newOrder.labelPdf || null,
-      payment_method: newOrder.paymentMethod || 'pix',
-      mercado_pago_fee: Number(newOrder.mercadoPagoFee) || 0,
-      items: newOrder.items || [],
-      customer_name: (orderData.dispatchMode === 'marketplace_label' ? `Conforme Etiqueta (${orderData.marketplace || 'Marketplace'})` : (orderData.customerName || (newOrder.customerData && newOrder.customerData.name) || 'Cliente Final')),
-      customer_cpf: (newOrder.customerData && newOrder.customerData.cpf) || null,
-      customer_address: orderData.customerAddress || (newOrder.customerData && newOrder.customerData.address) || 'Endereço',
-      customer_city: orderData.customerCity || (newOrder.customerData && newOrder.customerData.city) || 'São Paulo',
-      customer_state: orderData.customerState || (newOrder.customerData && newOrder.customerData.state) || 'SP',
-      customer_zip: orderData.customerZip || (newOrder.customerData && newOrder.customerData.zip) || '01000-000'
-    });
+      // Sync to Supabase (apenas no fallback legado quando o RPC transacional ainda não existe)
+      syncToSupabase('orders', {
+        id: newOrder.id,
+        reseller_name: newOrder.resellerName,
+        reseller_email: newOrder.resellerEmail,
+        wholesale_total: Number(newOrder.wholesaleTotal) || 0,
+        shipping_total: Number(newOrder.shippingTotal) || 0,
+        total: Number(newOrder.total ?? newOrder.wholesaleTotal) || 0,
+        status: newOrder.status,
+        dispatch_mode: orderData.dispatchMode || 'marketplace_label',
+        marketplace: orderData.marketplace || null,
+        tracking_code: newOrder.trackingCode || null,
+        label_pdf_url: newOrder.labelPdf || null,
+        payment_method: newOrder.paymentMethod || 'pix',
+        mercado_pago_fee: Number(newOrder.mercadoPagoFee) || 0,
+        items: newOrder.items || [],
+        customer_name: (orderData.dispatchMode === 'marketplace_label' ? `Conforme Etiqueta (${orderData.marketplace || 'Marketplace'})` : (orderData.customerName || (newOrder.customerData && newOrder.customerData.name) || 'Cliente Final')),
+        customer_cpf: (newOrder.customerData && newOrder.customerData.cpf) || null,
+        customer_address: orderData.customerAddress || (newOrder.customerData && newOrder.customerData.address) || 'Endereço',
+        customer_city: orderData.customerCity || (newOrder.customerData && newOrder.customerData.city) || 'São Paulo',
+        customer_state: orderData.customerState || (newOrder.customerData && newOrder.customerData.state) || 'SP',
+        customer_zip: orderData.customerZip || (newOrder.customerData && newOrder.customerData.zip) || '01000-000'
+      });
+    }
+
+    setOrders((prev) => [authoritativeOrder, ...prev]);
+    clearCart();
+    showNotification(`Pedido ${authoritativeOrder.id} enviado para a fábrica!`, 'gold');
 
     // Notificar imediatamente o dono no Telegram (@smddropbot)
     notifyOrderToTelegram({
-      ...newOrder,
-      ...orderData
+      ...authoritativeOrder,
+      ...orderData,
+      id: authoritativeOrder.id,
+      total: authoritativeOrder.total,
+      wholesaleTotal: authoritativeOrder.wholesaleTotal
     });
 
     // Notificar automaticamente o revendedor via WhatsApp
     notifyResellerViaWhatsApp({
-      order: { ...newOrder, ...orderData },
+      order: { ...authoritativeOrder, ...orderData, id: authoritativeOrder.id },
       eventType: NOTIFICATION_EVENTS.ORDER_CREATED
     });
 
-    return newOrder;
+    return authoritativeOrder;
   };
 
   // Update Order Status by Factory with Strict Fiscal Dispatch Lock & Production Timeline
@@ -2103,8 +2216,8 @@ export const StoreProvider = ({ children }) => {
   // Suggest / Register Product by Reseller (Direct active publication & DB sync)
   const suggestProductByReseller = (productData) => {
     const fiscal = resolveSmartFiscalDetails(productData);
-    const retailPrice = Number(productData.suggestedRetailPrice) || 120;
-    const wholesalePrice = Number(productData.wholesalePrice) || Math.round(retailPrice * 0.45);
+    const retailPrice = Number(productData.suggestedRetailPrice) || 0;
+    const wholesalePrice = Number(productData.wholesalePrice) || 0;
 
     const isDraft = productData.status === 'draft' || productData.status === 'rascunho';
 
@@ -2114,16 +2227,16 @@ export const StoreProvider = ({ children }) => {
       resellerId: currentUser?.id || 'anon',
       resellerName: currentUser?.name || 'Revendedor Convidado',
       resellerEmail: currentUser?.email || '',
-      status: isDraft ? "draft" : "approved",
-      inStock: !isDraft,
+      status: isDraft ? "draft" : "pending_approval",
+      inStock: false,
       wholesalePrice: wholesalePrice,
       suggestedRetailPrice: retailPrice,
       pricePerM2: wholesalePrice,
       suggestedPricePerM2: retailPrice,
-      factoryStock: 100,
+      factoryStock: 0,
       resellerNotes: productData.resellerNotes || '',
-      image: productData.image || (productData.images && productData.images[0]) || "https://images.unsplash.com/photo-1542744094-3a31b272c490?auto=format&fit=crop&w=800&q=80",
-      images: productData.images && productData.images.length > 0 ? productData.images : [productData.image || "https://images.unsplash.com/photo-1542744094-3a31b272c490?auto=format&fit=crop&w=800&q=80"],
+      image: productData.image || (productData.images && productData.images[0]) || "",
+      images: productData.images && productData.images.length > 0 ? productData.images : (productData.image ? [productData.image] : []),
       mediaKit: {
         photos: productData.images || (productData.image ? [productData.image] : []),
         copyTitle: productData.title,
@@ -2282,14 +2395,22 @@ export const StoreProvider = ({ children }) => {
     }
   };
 
-  // Shopee Spreadsheet Import & Draft Management Functions
+  // Shopee Spreadsheet Import & Draft Management Functions (idempotente por shopeeId / id)
   const importShopeeProducts = (newProductsList) => {
     if (!Array.isArray(newProductsList) || newProductsList.length === 0) return 0;
 
-    const normalizedList = newProductsList.map((p) => ({
-      ...p,
-      category: normalizeCategoryName(p.category)
-    }));
+    // Deduplica a própria lista importada por shopeeId ou id antes de mesclar no catálogo
+    const dedupedMap = new Map();
+    newProductsList.forEach((raw) => {
+      const normalized = {
+        ...raw,
+        category: normalizeCategoryName(raw.category),
+        status: raw.status || 'pending_approval'
+      };
+      const dedupeKey = normalized.shopeeId ? `shopee:${normalized.shopeeId}` : `id:${normalized.id}`;
+      dedupedMap.set(dedupeKey, normalized);
+    });
+    const normalizedList = Array.from(dedupedMap.values());
 
     const newCats = Array.from(new Set(normalizedList.map(p => p.category).filter(Boolean)));
     setCategories(prev => {
@@ -2297,17 +2418,31 @@ export const StoreProvider = ({ children }) => {
       return merged;
     });
 
-    let trulyNewItems = [];
+    const syncedItems = [];
 
     setProducts(prev => {
-      const newItemsMap = new Map(normalizedList.map(p => [p.id, p]));
-      
+      const byIdMap = new Map();
+      const byShopeeIdMap = new Map();
+      normalizedList.forEach((p) => {
+        if (p.id) byIdMap.set(p.id, p);
+        if (p.shopeeId) byShopeeIdMap.set(String(p.shopeeId), p);
+      });
+
+      const matchedIncomingKeys = new Set();
+
       const updatedPrev = prev.map(p => {
-        const matched = newItemsMap.get(p.id) || normalizedList.find(np => np.shopeeId && p.shopeeId && np.shopeeId === p.shopeeId);
+        const matched =
+          byIdMap.get(p.id) ||
+          (p.shopeeId ? byShopeeIdMap.get(String(p.shopeeId)) : null);
         if (matched) {
-          newItemsMap.delete(matched.id);
-          return {
+          if (matched.id) matchedIncomingKeys.add(`id:${matched.id}`);
+          if (matched.shopeeId) matchedIncomingKeys.add(`shopee:${matched.shopeeId}`);
+
+          const mergedProduct = {
             ...p,
+            shopeeId: p.shopeeId || matched.shopeeId,
+            suggestedRetailPrice: matched.suggestedRetailPrice > 0 ? matched.suggestedRetailPrice : p.suggestedRetailPrice,
+            wholesalePrice: Number(p.wholesalePrice) > 0 ? p.wholesalePrice : Number(matched.wholesalePrice || 0),
             variations: matched.variations && matched.variations.length > 0 ? matched.variations : (p.variations || []),
             ncm: matched.ncm || p.ncm,
             cest: matched.cest || p.cest,
@@ -2318,23 +2453,31 @@ export const StoreProvider = ({ children }) => {
             origin: matched.origin || p.origin,
             weightKg: matched.weightKg || p.weightKg,
             dimensions: matched.dimensions || p.dimensions,
-            images: matched.images && matched.images.length > 0 ? matched.images : p.images
+            images: matched.images && matched.images.length > 0 ? matched.images : p.images,
+            image: p.image || matched.image || ''
           };
+          syncedItems.push(mergedProduct);
+          return mergedProduct;
         }
         return p;
       });
 
-      trulyNewItems = Array.from(newItemsMap.values());
-      const updated = [...trulyNewItems, ...updatedPrev];
-      return updated;
+      const trulyNewItems = normalizedList.filter((item) => {
+        const idHit = item.id && matchedIncomingKeys.has(`id:${item.id}`);
+        const shopeeHit = item.shopeeId && matchedIncomingKeys.has(`shopee:${item.shopeeId}`);
+        return !idHit && !shopeeHit;
+      });
+
+      syncedItems.push(...trulyNewItems);
+      return [...trulyNewItems, ...updatedPrev];
     });
 
-    if (trulyNewItems.length > 0) {
-      safeSyncProductsBatchToSupabase(trulyNewItems);
+    if (syncedItems.length > 0) {
+      safeSyncProductsBatchToSupabase(syncedItems);
     }
 
-    showNotification(`🎉 Planilhas Shopee sincronizadas com sucesso! Variações e dados atualizados.`, 'success');
-    return newProductsList.length;
+    showNotification(`🎉 Planilhas Shopee sincronizadas com sucesso (${normalizedList.length} produto(s))!`, 'success');
+    return normalizedList.length;
   };
 
   const activateProduct = (productId) => {

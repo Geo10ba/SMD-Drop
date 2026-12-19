@@ -222,10 +222,13 @@ CREATE INDEX IF NOT EXISTS idx_wallet_tx_reseller ON wallet_transactions(reselle
 -- =============================================================================
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES 
-  ('labels', 'labels', true, 10485760, ARRAY['application/pdf', 'image/png', 'image/jpeg', 'text/plain']),
-  ('vectors', 'vectors', true, 52428800, ARRAY['application/pdf', 'image/svg+xml', 'application/postscript', 'application/illustrator', 'image/x-dxf', 'application/octet-stream', 'application/zip']),
+  ('labels', 'labels', false, 10485760, ARRAY['application/pdf', 'image/png', 'image/jpeg', 'text/plain']),
+  ('vectors', 'vectors', false, 52428800, ARRAY['application/pdf', 'image/svg+xml', 'application/postscript', 'application/illustrator', 'image/x-dxf', 'application/octet-stream', 'application/zip']),
   ('product-images', 'product-images', true, 10485760, ARRAY['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])
-ON CONFLICT (id) DO UPDATE SET public = true;
+ON CONFLICT (id) DO UPDATE SET
+  public = EXCLUDED.public,
+  file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
 
 -- =============================================================================
 -- POLÍTICAS DE SEGURANÇA AVANÇADA: ROW LEVEL SECURITY (RLS)
@@ -315,14 +318,18 @@ CREATE POLICY "users_delete_policy" ON users
     USING (is_admin());
 
 -- 4. POLÍTICAS PARA A TABELA: PRODUCTS
+-- Base table restringe wholesale_price/price_per_m2 a usuários autenticados (revendedores/admin).
+-- Visitantes anônimos consultam a view segura products_public.
 DROP POLICY IF EXISTS "products_select_policy" ON products;
 CREATE POLICY "products_select_policy" ON products
     FOR SELECT
+    TO authenticated
     USING (status = 'approved' OR is_admin());
 
 DROP POLICY IF EXISTS "products_insert_policy" ON products;
 CREATE POLICY "products_insert_policy" ON products
     FOR INSERT
+    TO authenticated
     WITH CHECK (
         is_admin() 
         OR status = 'pending_approval'
@@ -331,7 +338,48 @@ CREATE POLICY "products_insert_policy" ON products
 DROP POLICY IF EXISTS "products_admin_modify_policy" ON products;
 CREATE POLICY "products_admin_modify_policy" ON products
     FOR ALL
+    TO authenticated
     USING (is_admin());
+
+-- View pública segura: oculta wholesale_price, price_per_m2 e wholesalePrice das variações para anônimos
+CREATE OR REPLACE VIEW products_public AS
+SELECT
+    p.id,
+    p.title,
+    p.category_name,
+    p.pricing_type,
+    p.suggested_retail_price,
+    p.factory_stock,
+    p.suggested_price_per_m2,
+    p.min_width,
+    p.max_width,
+    p.min_height,
+    p.max_height,
+    p.lead_time_days,
+    p.description,
+    p.image_url,
+    p.ncm,
+    p.ean,
+    p.status,
+    COALESCE((
+        SELECT jsonb_agg(v - 'wholesalePrice')
+        FROM jsonb_array_elements(COALESCE(p.variations, '[]'::jsonb)) AS v
+    ), '[]'::jsonb) AS variations,
+    p.images,
+    p.dimensions,
+    p.weight_kg,
+    p.cest,
+    p.measure_unit,
+    p.cfop_same,
+    p.cfop_diff,
+    p.csosn,
+    p.origin,
+    p.shopee_id,
+    p.created_at
+FROM products p
+WHERE p.status = 'approved';
+
+GRANT SELECT ON products_public TO anon, authenticated;
 
 -- 5. POLÍTICAS PARA A TABELA: ORDERS (PEDIDOS & EXPEDIÇÃO)
 DROP POLICY IF EXISTS "orders_select_policy" ON orders;
@@ -479,9 +527,29 @@ DROP POLICY IF EXISTS "categories_admin_policy" ON categories;
 CREATE POLICY "categories_admin_policy" ON categories FOR ALL USING (is_admin());
 
 DROP POLICY IF EXISTS "materials_select_policy" ON materials;
-CREATE POLICY "materials_select_policy" ON materials FOR SELECT USING (true);
+CREATE POLICY "materials_select_policy" ON materials
+    FOR SELECT
+    TO authenticated
+    USING (auth.uid() IS NOT NULL);
 DROP POLICY IF EXISTS "materials_admin_policy" ON materials;
 CREATE POLICY "materials_admin_policy" ON materials FOR ALL USING (is_admin());
+
+-- View pública de materiais: omite factory_cost_per_m2 e wholesale_price_per_m2 de anônimos
+CREATE OR REPLACE VIEW materials_public AS
+SELECT
+    id,
+    name,
+    suggested_price_per_m2,
+    style,
+    lead_time_days,
+    description,
+    is_custom_edited,
+    stock_m2,
+    min_stock_m2,
+    created_at
+FROM materials;
+
+GRANT SELECT ON materials_public TO anon, authenticated;
 
 -- 9. POLÍTICAS PARA: COMPANY_SETTINGS
 DROP POLICY IF EXISTS "company_settings_select_policy" ON company_settings;
@@ -489,20 +557,326 @@ CREATE POLICY "company_settings_select_policy" ON company_settings FOR SELECT US
 DROP POLICY IF EXISTS "company_settings_admin_policy" ON company_settings;
 CREATE POLICY "company_settings_admin_policy" ON company_settings FOR ALL USING (is_admin());
 
--- 10. POLÍTICAS PARA STORAGE DE OBJETOS
-DO $$ 
+-- 10. RPC TRANSAÇÃO DE PEDIDO (RECÁLCULO NO SERVIDOR + DÉBITO ATÔMICO)
+CREATE OR REPLACE FUNCTION create_reseller_order(
+    p_items JSONB,
+    p_dispatch_mode TEXT DEFAULT 'marketplace_label',
+    p_marketplace TEXT DEFAULT NULL,
+    p_label_pdf_url TEXT DEFAULT NULL,
+    p_vector_file_url TEXT DEFAULT NULL,
+    p_customer_name TEXT DEFAULT 'Cliente Final',
+    p_customer_cpf TEXT DEFAULT NULL,
+    p_customer_address TEXT DEFAULT 'Endereço conforme etiqueta',
+    p_customer_city TEXT DEFAULT 'São Paulo',
+    p_customer_state TEXT DEFAULT 'SP',
+    p_customer_zip TEXT DEFAULT '01000-000',
+    p_shipping_total NUMERIC DEFAULT 0,
+    p_payment_method TEXT DEFAULT 'wallet',
+    p_fiscal_data JSONB DEFAULT NULL,
+    p_notes TEXT DEFAULT NULL
+)
+RETURNS JSONB AS $$
+DECLARE
+    v_user users%ROWTYPE;
+    v_item JSONB;
+    v_prod products%ROWTYPE;
+    v_mat_wholesale NUMERIC;
+    v_qty INT;
+    v_pricing_type TEXT;
+    v_prod_id TEXT;
+    v_var_id TEXT;
+    v_finish TEXT;
+    v_width_cm NUMERIC;
+    v_height_cm NUMERIC;
+    v_m2 NUMERIC;
+    v_unit_wholesale NUMERIC;
+    v_suggested_retail NUMERIC;
+    v_discount_pct NUMERIC;
+    v_wholesale_total NUMERIC := 0;
+    v_shipping NUMERIC;
+    v_base_total NUMERIC;
+    v_mp_fee NUMERIC := 0;
+    v_total NUMERIC;
+    v_is_wallet BOOLEAN;
+    v_is_mp BOOLEAN;
+    v_new_balance NUMERIC;
+    v_order_id VARCHAR(64);
+    v_payment_status VARCHAR(32);
+    v_order_status VARCHAR(64);
+    v_paid_at TIMESTAMPTZ;
+    v_timeline JSONB;
+    v_normalized_items JSONB := '[]'::jsonb;
+    v_order orders%ROWTYPE;
 BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'Public Access SMD Drop'
-  ) THEN
-    CREATE POLICY "Public Access SMD Drop" ON storage.objects
-      FOR SELECT TO public USING (bucket_id IN ('labels', 'vectors', 'product-images'));
-  END IF;
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Usuário não autenticado';
+    END IF;
 
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'Allow Uploads SMD Drop'
-  ) THEN
-    CREATE POLICY "Allow Uploads SMD Drop" ON storage.objects
-      FOR INSERT TO public WITH CHECK (bucket_id IN ('labels', 'vectors', 'product-images'));
-  END IF;
-END $$;
+    IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
+        RAISE EXCEPTION 'Carrinho vazio ou inválido';
+    END IF;
+
+    SELECT * INTO v_user
+    FROM users
+    WHERE id = auth.uid()::text OR LOWER(email) = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
+    LIMIT 1
+    FOR UPDATE;
+
+    IF v_user.id IS NULL THEN
+        RAISE EXCEPTION 'Perfil de revendedor não encontrado';
+    END IF;
+
+    IF COALESCE(v_user.status, '') <> 'aprovado' AND COALESCE(v_user.role, '') <> 'admin' THEN
+        RAISE EXCEPTION 'Cadastro de revendedor aguardando aprovação';
+    END IF;
+
+    v_discount_pct := LEAST(GREATEST(COALESCE(v_user.discount_percent, 0), 0), 50);
+
+    FOR v_item IN SELECT * FROM jsonb_array_elements(p_items)
+    LOOP
+        v_prod_id := NULLIF(TRIM(COALESCE(v_item ->> 'productId', v_item ->> 'id', '')), '');
+        v_qty := GREATEST(1, COALESCE((v_item ->> 'quantity')::INT, 1));
+        v_pricing_type := COALESCE(v_item ->> 'pricingType', 'fixed');
+        v_var_id := NULLIF(TRIM(COALESCE(v_item ->> 'variationId', '')), '');
+        v_finish := NULLIF(TRIM(COALESCE(v_item ->> 'finishOption', '')), '');
+        v_unit_wholesale := NULL;
+        v_suggested_retail := 0;
+        v_prod := NULL;
+
+        IF v_prod_id IS NOT NULL THEN
+            SELECT * INTO v_prod
+            FROM products
+            WHERE id = v_prod_id AND (status = 'approved' OR COALESCE(v_user.role, '') = 'admin')
+            LIMIT 1;
+        END IF;
+
+        IF v_pricing_type = 'custom_m2' THEN
+            v_width_cm := COALESCE((v_item ->> 'widthCm')::NUMERIC, 0);
+            v_height_cm := COALESCE((v_item ->> 'heightCm')::NUMERIC, 0);
+            IF v_width_cm <= 0 OR v_height_cm <= 0 THEN
+                RAISE EXCEPTION 'Dimensões sob medida inválidas';
+            END IF;
+            v_m2 := ROUND(((v_width_cm * v_height_cm) / 10000.0)::NUMERIC, 4);
+
+            SELECT wholesale_price_per_m2 INTO v_mat_wholesale
+            FROM materials
+            WHERE id = COALESCE(v_item ->> 'materialId', '')
+            LIMIT 1;
+
+            IF v_mat_wholesale IS NOT NULL AND v_mat_wholesale > 0 THEN
+                v_unit_wholesale := ROUND((v_m2 * v_mat_wholesale)::NUMERIC, 2);
+            ELSIF v_prod.id IS NOT NULL AND COALESCE(v_prod.price_per_m2, 0) > 0 THEN
+                v_unit_wholesale := ROUND((v_m2 * v_prod.price_per_m2)::NUMERIC, 2);
+            ELSE
+                RAISE EXCEPTION 'Material ou produto sob medida não encontrado';
+            END IF;
+            v_suggested_retail := ROUND((v_unit_wholesale * 1.8)::NUMERIC, 2);
+        ELSE
+            IF v_prod.id IS NULL THEN
+                RAISE EXCEPTION 'Produto não encontrado ou não aprovado: %', COALESCE(v_prod_id, 'desconhecido');
+            END IF;
+
+            IF v_var_id IS NOT NULL OR v_finish IS NOT NULL THEN
+                SELECT (var_elem ->> 'wholesalePrice')::NUMERIC
+                INTO v_unit_wholesale
+                FROM jsonb_array_elements(COALESCE(v_prod.variations, '[]'::jsonb)) AS var_elem
+                WHERE (v_var_id IS NOT NULL AND var_elem ->> 'id' = v_var_id)
+                   OR (v_finish IS NOT NULL AND var_elem ->> 'name' = v_finish)
+                LIMIT 1;
+            END IF;
+
+            IF v_unit_wholesale IS NULL OR v_unit_wholesale <= 0 THEN
+                v_unit_wholesale := COALESCE(v_prod.wholesale_price, 0);
+            END IF;
+            v_suggested_retail := COALESCE(v_prod.suggested_retail_price, ROUND((v_unit_wholesale * 1.8)::NUMERIC, 2));
+        END IF;
+
+        IF v_unit_wholesale IS NULL OR v_unit_wholesale <= 0 THEN
+            RAISE EXCEPTION 'Preço de atacado inválido para item %', COALESCE(v_prod.title, v_prod_id);
+        END IF;
+
+        IF v_discount_pct > 0 THEN
+            v_unit_wholesale := ROUND((v_unit_wholesale * (1 - v_discount_pct / 100.0))::NUMERIC, 2);
+        END IF;
+
+        v_wholesale_total := ROUND((v_wholesale_total + (v_unit_wholesale * v_qty))::NUMERIC, 2);
+
+        v_normalized_items := v_normalized_items || jsonb_build_array(
+            v_item || jsonb_build_object(
+                'productId', COALESCE(v_prod.id, v_prod_id),
+                'title', COALESCE(v_prod.title, v_item ->> 'title', 'Produto Personalizado'),
+                'quantity', v_qty,
+                'pricingType', v_pricing_type,
+                'unitWholesalePrice', v_unit_wholesale,
+                'wholesalePrice', v_unit_wholesale,
+                'suggestedRetailPrice', v_suggested_retail
+            )
+        );
+    END LOOP;
+
+    v_shipping := GREATEST(0, ROUND(COALESCE(p_shipping_total, 0)::NUMERIC, 2));
+    v_base_total := ROUND((v_wholesale_total + v_shipping)::NUMERIC, 2);
+    v_is_wallet := LOWER(COALESCE(p_payment_method, '')) LIKE '%wallet%' OR LOWER(COALESCE(p_payment_method, '')) LIKE '%carteira%';
+    v_is_mp := LOWER(COALESCE(p_payment_method, '')) LIKE '%mercado pago%' OR LOWER(COALESCE(p_payment_method, '')) = 'mercadopago';
+    v_mp_fee := CASE WHEN v_is_mp THEN ROUND((v_base_total * 0.05)::NUMERIC, 2) ELSE 0 END;
+    v_total := ROUND((v_base_total + v_mp_fee)::NUMERIC, 2);
+
+    v_order_id := 'ORD-' || UPPER(SUBSTRING(REPLACE(gen_random_uuid()::text, '-', ''), 1, 8));
+
+    IF v_is_wallet THEN
+        IF COALESCE(v_user.wallet_balance, 0) < v_total THEN
+            RAISE EXCEPTION 'Saldo insuficiente na carteira';
+        END IF;
+        v_new_balance := ROUND((COALESCE(v_user.wallet_balance, 0) - v_total)::NUMERIC, 2);
+        UPDATE users
+        SET wallet_balance = v_new_balance,
+            total_orders = COALESCE(total_orders, 0) + 1,
+            total_spent = COALESCE(total_spent, 0) + v_total
+        WHERE id = v_user.id;
+
+        INSERT INTO wallet_transactions (id, user_id, reseller_email, type, amount, description, reference_order_id)
+        VALUES (
+            'WTX-' || EXTRACT(EPOCH FROM NOW())::BIGINT || '-' || SUBSTRING(MD5(RANDOM()::TEXT), 1, 6),
+            v_user.id,
+            LOWER(v_user.email),
+            'debit',
+            v_total,
+            'Débito Pedido ' || v_order_id || COALESCE(' (' || p_marketplace || ')', ''),
+            v_order_id
+        );
+
+        v_payment_status := 'paid';
+        v_order_status := 'pagamento_confirmado';
+        v_paid_at := NOW();
+        v_timeline := jsonb_build_array(
+            jsonb_build_object(
+                'stage', 'pagamento_confirmado',
+                'label', '1. Pagamento Confirmado',
+                'timestamp', NOW(),
+                'note', 'Saldo debitado atomicamente na carteira pré-paga.'
+            )
+        );
+    ELSE
+        v_new_balance := COALESCE(v_user.wallet_balance, 0);
+        v_payment_status := CASE WHEN v_is_mp THEN 'pending' ELSE 'pending' END;
+        v_order_status := 'aguardando_impressao';
+        v_paid_at := NULL;
+        v_timeline := jsonb_build_array(
+            jsonb_build_object(
+                'stage', 'pagamento_confirmado',
+                'label', '1. Pedido Registrado',
+                'timestamp', NOW(),
+                'note', 'Aguardando confirmação/compensação financeira na fábrica.'
+            )
+        );
+    END IF;
+
+    INSERT INTO orders (
+        id, user_id, reseller_name, reseller_email, dispatch_mode, marketplace,
+        label_pdf_url, vector_file_url, customer_name, customer_cpf,
+        customer_address, customer_city, customer_state, customer_zip,
+        wholesale_total, shipping_total, total, status, payment_method,
+        payment_status, paid_at, mercado_pago_fee, items, timeline, fiscal_data, notes
+    )
+    VALUES (
+        v_order_id, v_user.id, v_user.name, LOWER(v_user.email),
+        COALESCE(NULLIF(TRIM(p_dispatch_mode), ''), 'marketplace_label'),
+        p_marketplace, p_label_pdf_url, p_vector_file_url,
+        COALESCE(NULLIF(TRIM(p_customer_name), ''), 'Cliente Final'),
+        p_customer_cpf,
+        COALESCE(NULLIF(TRIM(p_customer_address), ''), 'Endereço'),
+        COALESCE(NULLIF(TRIM(p_customer_city), ''), 'São Paulo'),
+        COALESCE(NULLIF(TRIM(p_customer_state), ''), 'SP'),
+        COALESCE(NULLIF(TRIM(p_customer_zip), ''), '01000-000'),
+        v_wholesale_total, v_shipping, v_total, v_order_status,
+        COALESCE(NULLIF(TRIM(p_payment_method), ''), 'pix'),
+        v_payment_status, v_paid_at, v_mp_fee, v_normalized_items,
+        v_timeline, p_fiscal_data, p_notes
+    )
+    RETURNING * INTO v_order;
+
+    RETURN jsonb_build_object(
+        'order', row_to_json(v_order)::jsonb,
+        'walletBalance', v_new_balance
+    );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+GRANT EXECUTE ON FUNCTION create_reseller_order TO authenticated;
+
+-- 11. RPC PÚBLICO DE RASTREAMENTO (SEM EXPOR DADOS PESSOAIS / PII)
+CREATE OR REPLACE FUNCTION track_order_public(p_code TEXT)
+RETURNS TABLE (
+    id VARCHAR(64),
+    status VARCHAR(64),
+    tracking_code VARCHAR(64),
+    marketplace VARCHAR(64),
+    dispatch_mode VARCHAR(64),
+    created_at TIMESTAMPTZ,
+    timeline JSONB
+) AS $$
+DECLARE
+    v_clean TEXT;
+BEGIN
+    v_clean := UPPER(TRIM(COALESCE(p_code, '')));
+    IF LENGTH(v_clean) < 3 THEN
+        RETURN;
+    END IF;
+
+    RETURN QUERY
+    SELECT
+        o.id,
+        o.status,
+        o.tracking_code,
+        o.marketplace,
+        o.dispatch_mode,
+        o.created_at,
+        o.timeline
+    FROM orders o
+    WHERE UPPER(TRIM(o.id)) = v_clean
+       OR UPPER(TRIM(COALESCE(o.tracking_code, ''))) = v_clean
+    LIMIT 1;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+GRANT EXECUTE ON FUNCTION track_order_public(TEXT) TO anon, authenticated;
+
+-- 12. POLÍTICAS PARA STORAGE DE OBJETOS (LABELS E VECTORS PRIVADOS POR USUÁRIO/ADMIN)
+DROP POLICY IF EXISTS "Public Access SMD Drop" ON storage.objects;
+DROP POLICY IF EXISTS "Allow Uploads SMD Drop" ON storage.objects;
+
+DROP POLICY IF EXISTS "product_images_public_select" ON storage.objects;
+CREATE POLICY "product_images_public_select" ON storage.objects
+    FOR SELECT TO public USING (bucket_id = 'product-images');
+
+DROP POLICY IF EXISTS "product_images_admin_write" ON storage.objects;
+CREATE POLICY "product_images_admin_write" ON storage.objects
+    FOR INSERT TO authenticated WITH CHECK (bucket_id = 'product-images' AND is_admin());
+
+DROP POLICY IF EXISTS "product_images_admin_delete" ON storage.objects;
+CREATE POLICY "product_images_admin_delete" ON storage.objects
+    FOR DELETE TO authenticated USING (bucket_id = 'product-images' AND is_admin());
+
+DROP POLICY IF EXISTS "private_docs_owner_select" ON storage.objects;
+CREATE POLICY "private_docs_owner_select" ON storage.objects
+    FOR SELECT TO authenticated
+    USING (
+        bucket_id IN ('labels', 'vectors')
+        AND ((storage.foldername(name))[1] = auth.uid()::text OR is_admin())
+    );
+
+DROP POLICY IF EXISTS "private_docs_owner_insert" ON storage.objects;
+CREATE POLICY "private_docs_owner_insert" ON storage.objects
+    FOR INSERT TO authenticated
+    WITH CHECK (
+        bucket_id IN ('labels', 'vectors')
+        AND ((storage.foldername(name))[1] = auth.uid()::text OR is_admin())
+    );
+
+DROP POLICY IF EXISTS "private_docs_owner_delete" ON storage.objects;
+CREATE POLICY "private_docs_owner_delete" ON storage.objects
+    FOR DELETE TO authenticated
+    USING (
+        bucket_id IN ('labels', 'vectors')
+        AND ((storage.foldername(name))[1] = auth.uid()::text OR is_admin())
+    );

@@ -1,24 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Truck, CheckCircle2, Search, PackageSearch, AlertCircle } from 'lucide-react';
+import { Truck, CheckCircle2, Search, PackageSearch, AlertCircle, Loader2 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { getSupabaseClient } from '../lib/supabase';
 
 export const TrackingModal = ({ isOpen, onClose, initialTrackingCode = '' }) => {
   const { orders } = useStore();
   const [searchCode, setSearchCode] = useState(initialTrackingCode || '');
   const [submittedCode, setSubmittedCode] = useState(initialTrackingCode || '');
+  const [remoteOrder, setRemoteOrder] = useState(null);
+  const [isSearchingRemote, setIsSearchingRemote] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setSearchCode(initialTrackingCode || '');
       setSubmittedCode(initialTrackingCode || '');
+      setRemoteOrder(null);
     }
   }, [initialTrackingCode, isOpen]);
 
-  if (!isOpen) return null;
-
   const query = submittedCode.trim().toLowerCase();
-  const matchedOrder = query
+  const localMatchedOrder = query
     ? (orders || []).find(
         (o) =>
           o.trackingCode?.toLowerCase() === query ||
@@ -26,6 +28,54 @@ export const TrackingModal = ({ isOpen, onClose, initialTrackingCode = '' }) => 
           String(o.id || '').toLowerCase() === `ord-${query}`
       )
     : null;
+
+  useEffect(() => {
+    if (!isOpen || !query || localMatchedOrder || query.length < 3) {
+      setRemoteOrder(null);
+      setIsSearchingRemote(false);
+      return;
+    }
+
+    const client = getSupabaseClient();
+    if (!client) return;
+
+    let cancelled = false;
+    setIsSearchingRemote(true);
+
+    client
+      .rpc('track_order_public', { p_code: submittedCode.trim() })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const row = data[0];
+          setRemoteOrder({
+            id: row.id,
+            status: row.status || 'pagamento_confirmado',
+            trackingCode: row.tracking_code || null,
+            marketplace: row.marketplace || null,
+            dispatchMode: row.dispatch_mode || 'marketplace_label',
+            createdAt: row.created_at,
+            timeline: Array.isArray(row.timeline) ? row.timeline : []
+          });
+        } else {
+          setRemoteOrder(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteOrder(null);
+      })
+      .finally(() => {
+        if (!cancelled) setIsSearchingRemote(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, query, submittedCode, localMatchedOrder]);
+
+  if (!isOpen) return null;
+
+  const matchedOrder = localMatchedOrder || remoteOrder;
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -117,6 +167,13 @@ export const TrackingModal = ({ isOpen, onClose, initialTrackingCode = '' }) => 
               </p>
               <p className="text-[11px] text-[var(--text-muted)]">
                 Para ver todos os seus pedidos automaticamente, entre na sua conta e clique em <strong>Pedidos</strong> no topo da página.
+              </p>
+            </div>
+          ) : isSearchingRemote ? (
+            <div className="bg-[var(--bg-surface-hover)] border border-[var(--border-color)] rounded-xl p-6 text-center space-y-2">
+              <Loader2 size={26} className="mx-auto text-amber-500 animate-spin" />
+              <p className="text-xs font-bold text-[var(--text-main)]">
+                Consultando rastreamento na esteira da fábrica...
               </p>
             </div>
           ) : !matchedOrder ? (

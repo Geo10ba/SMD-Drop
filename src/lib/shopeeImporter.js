@@ -27,12 +27,21 @@ export function formatVariationName(nameStr) {
 }
 
 /**
- * Parse Shopee Excel files with 100% precision for variations, sales, shipping, tax and media info.
- * @param {Array<{ name: string, data: ArrayBuffer | Uint8Array }>} files 
- * @returns {Array<Object>} Consolidated product objects with status: 'rascunho'
+ * Parse Shopee Excel files with 100% precision and produce an audit report.
+ * Does NOT invent fallback prices, wholesale multipliers (0.45), Unsplash URLs, or inflated stocks.
+ * @param {Array<{ name: string, data: ArrayBuffer | Uint8Array }>} files
+ * @returns {{ products: Array<Object>, report: Object }}
  */
-export function parseShopeeFiles(files) {
+export function parseShopeeFilesWithReport(files) {
   const productsMap = new Map();
+  const report = {
+    totalFiles: Array.isArray(files) ? files.length : 0,
+    parsedProducts: 0,
+    missingPrices: [],
+    missingImages: [],
+    warnings: [],
+    errors: []
+  };
 
   for (const fileObj of files) {
     try {
@@ -142,9 +151,12 @@ export function parseShopeeFiles(files) {
             pricingType: 'fixed',
             wholesalePrice: 0,
             suggestedRetailPrice: 0,
-            pricePerM2: 530,
-            suggestedPricePerM2: 800,
+            pricePerM2: 0,
+            suggestedPricePerM2: 0,
             factoryStock: 0,
+            needsPriceReview: false,
+            needsFactoryPricing: true,
+            needsMediaReview: false,
             variationsMap: new Map(),
             weightKg: 0.5,
             dimensions: { length: 30, width: 30, height: 10 },
@@ -157,7 +169,7 @@ export function parseShopeeFiles(files) {
             origin: '0 - Nacional',
             image: '',
             images: [],
-            status: 'rascunho',
+            status: 'pending_approval',
             source: 'Shopee Planilha',
             importedAt: new Date().toISOString()
           });
@@ -224,8 +236,8 @@ export function parseShopeeFiles(files) {
               rawName: vName,
               sku: vSku,
               price: priceVal,
-              wholesalePrice: Math.round(priceVal * 0.45 * 100) / 100,
-              stock: !isNaN(vStock) && vStock >= 0 ? vStock : 100,
+              wholesalePrice: 0,
+              stock: !isNaN(vStock) && vStock >= 0 ? vStock : 0,
               gtin: vGtin
             });
           } else {
@@ -237,7 +249,7 @@ export function parseShopeeFiles(files) {
             if (vSku && !existingVar.sku) existingVar.sku = vSku;
             if (!isNaN(vPrice) && vPrice > 0) {
               existingVar.price = vPrice;
-              existingVar.wholesalePrice = Math.round(vPrice * 0.45 * 100) / 100;
+              existingVar.wholesalePrice = 0;
             }
             if (!isNaN(vStock) && vStock >= 0) existingVar.stock = vStock;
             if (vGtin && !existingVar.gtin) existingVar.gtin = vGtin;
@@ -271,11 +283,12 @@ export function parseShopeeFiles(files) {
         }
       }
     } catch (err) {
-      console.error(`Error parsing Shopee spreadsheet file ${fileObj.name}:`, err);
+      report.errors.push(`Erro ao ler arquivo ${fileObj?.name || 'desconhecido'}: ${err.message}`);
+      console.error(`Error parsing Shopee spreadsheet file ${fileObj?.name}:`, err);
     }
   }
 
-  // Finalize product values
+  // Finalize product values without inventing prices, stocks, or fallback images
   const result = Array.from(productsMap.values()).map(p => {
     const varsArray = Array.from(p.variationsMap.values());
     delete p.variationsMap;
@@ -286,30 +299,51 @@ export function parseShopeeFiles(files) {
       const validPrices = varsArray.map(v => v.price).filter(pr => pr > 0);
       if (validPrices.length > 0) {
         p.suggestedRetailPrice = Math.min(...validPrices);
-        p.wholesalePrice = Math.round(p.suggestedRetailPrice * 0.45 * 100) / 100;
       }
-      p.factoryStock = varsArray.reduce((acc, v) => acc + (v.stock || 0), 0);
+      // Produção sob demanda: não infla factoryStock somando estoques fictícios de variações
+      p.factoryStock = 0;
     }
 
     if (!p.image) {
-      p.image = 'https://images.unsplash.com/photo-1542744094-3a31b272c490?auto=format&fit=crop&w=800&q=80';
-    }
-    if (p.images.length === 0) {
+      p.needsMediaReview = true;
+      p.images = p.images.filter(Boolean);
+      report.missingImages.push({ id: p.id, shopeeId: p.shopeeId, title: p.title });
+    } else if (p.images.length === 0) {
       p.images = [p.image];
     }
+
     if (!p.description) {
-      p.description = `Produto ${p.title} fabricado em material nobre com corte a laser de alta precisão. Ideal para decoração e personalização.`;
+      p.description = `Produto ${p.title} fabricado sob demanda com corte a laser de alta precisão.`;
     }
-    if (p.wholesalePrice === 0 && p.suggestedRetailPrice > 0) {
-      p.wholesalePrice = Math.round(p.suggestedRetailPrice * 0.45 * 100) / 100;
-    } else if (p.wholesalePrice === 0 && p.suggestedRetailPrice === 0) {
-      p.suggestedRetailPrice = 54.99;
-      p.wholesalePrice = 24.90;
-      p.factoryStock = 100;
+
+    if (p.suggestedRetailPrice <= 0) {
+      p.needsPriceReview = true;
+      p.suggestedRetailPrice = 0;
+      p.wholesalePrice = 0;
+      report.missingPrices.push({ id: p.id, shopeeId: p.shopeeId, title: p.title });
+    } else {
+      // Atacado deve ser revisado/definido pela fábrica usando custo real (não 0.45 automático)
+      p.wholesalePrice = 0;
+      p.needsFactoryPricing = true;
     }
 
     return p;
   });
 
-  return result;
+  report.parsedProducts = result.length;
+  if (report.missingPrices.length > 0) {
+    report.warnings.push(`${report.missingPrices.length} produto(s) importado(s) sem preço de varejo definido.`);
+  }
+  if (report.missingImages.length > 0) {
+    report.warnings.push(`${report.missingImages.length} produto(s) importado(s) sem foto na planilha.`);
+  }
+
+  return { products: result, report };
+}
+
+/**
+ * Backward-compatible array wrapper for parseShopeeFilesWithReport.
+ */
+export function parseShopeeFiles(files) {
+  return parseShopeeFilesWithReport(files).products;
 }

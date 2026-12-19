@@ -48,7 +48,7 @@ import { FactoryCostsModal, FactoryCostsContent } from './FactoryCostsModal';
 import { MagicImportModal } from '../reseller/MagicImportModal';
 import { BatchTitleOptimizerModal } from './BatchTitleOptimizerModal';
 import { Wand2, Clock, CheckCircle, XCircle as XCircleIcon, Send } from 'lucide-react';
-import { parseShopeeFiles } from '../../lib/shopeeImporter';
+import { parseShopeeFilesWithReport } from '../../lib/shopeeImporter';
 import { OrderDetailsModal } from './OrderDetailsModal';
 import { BancoInterSettingsModal } from './BancoInterSettingsModal';
 import { getMelhorEnvioConfig, saveMelhorEnvioConfig, testMelhorEnvioToken, isMelhorEnvioConfigured } from '../../lib/melhorenvio';
@@ -300,9 +300,12 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
         fileObjs.push({ name: file.name, data: buf });
       }
 
-      const parsedProds = parseShopeeFiles(fileObjs);
+      const { products: parsedProds, report } = parseShopeeFilesWithReport(fileObjs);
       if (parsedProds && parsedProds.length > 0) {
         importShopeeProducts(parsedProds);
+        if (report?.warnings?.length > 0) {
+          showNotification(`⚠️ Relatório de importação: ${report.warnings.join(' | ')}`, 'gold');
+        }
         setActiveTab('drafts');
       } else {
         showNotification('Nenhum produto válido encontrado nas planilhas enviadas.', 'error');
@@ -315,8 +318,12 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Filtered product lists (Separação estrita entre Ativos e Rascunhos)
-  const draftProducts = products.filter(p => p.status === 'rascunho' || p.status === 'draft' || (!p.status && !p.inStock));
+  // Filtered product lists (Separação estrita entre Ativos e Rascunhos/Em Revisão)
+  const draftProducts = products.filter(
+    (p) =>
+      p.pricingType !== 'custom_quote' &&
+      (p.status === 'rascunho' || p.status === 'draft' || p.status === 'pending_approval' || (!p.status && !p.inStock))
+  );
   const activeCatalogProducts = products.filter(p => p.status === 'approved' || p.status === 'ativo' || (!p.status && p.inStock));
 
   const filteredDrafts = draftProducts.filter(p => {

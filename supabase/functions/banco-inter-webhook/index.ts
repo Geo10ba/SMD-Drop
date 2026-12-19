@@ -18,14 +18,26 @@ serve(async (req) => {
 
   try {
     const webhookSecret = Deno.env.get("BANCO_INTER_WEBHOOK_SECRET");
-    if (webhookSecret) {
-      const providedSecret = req.headers.get("x-webhook-secret") || "";
-      if (providedSecret !== webhookSecret) {
-        return new Response(JSON.stringify({ error: "Não autorizado." }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-          status: 401,
-        });
+    if (!webhookSecret) {
+      return new Response(JSON.stringify({ error: "BANCO_INTER_WEBHOOK_SECRET não configurado no servidor." }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 500,
+      });
+    }
+
+    const providedSecret = req.headers.get("x-webhook-secret") || "";
+    const sameLength = providedSecret.length === webhookSecret.length;
+    let diff = sameLength ? 0 : 1;
+    if (sameLength) {
+      for (let i = 0; i < webhookSecret.length; i++) {
+        diff |= providedSecret.charCodeAt(i) ^ webhookSecret.charCodeAt(i);
       }
+    }
+    if (diff !== 0) {
+      return new Response(JSON.stringify({ error: "Não autorizado." }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 401,
+      });
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -40,36 +52,64 @@ serve(async (req) => {
     const pixList = body.pix || (Array.isArray(body) ? body : [body]);
 
     for (const item of pixList) {
-      const txid = item.txid;
+      const txid = String(item.txid || "");
       const valor = parseFloat(item.valor);
 
       if (!txid || !Number.isFinite(valor) || valor <= 0) continue;
 
       console.log(`Processando baixa PIX TxID: ${txid} | Valor: R$ ${valor}`);
 
-      // 1. Verificar se é uma Recarga de Carteira
+      // 1. Verificar se é uma Recarga de Carteira e creditar saldo atomicamente via RPC
       if (txid.startsWith("REC")) {
-        await supabase.from("wallet_transactions").upsert({
-          id: `WTX-${txid}`,
-          txid: txid,
-          reseller_email: item.reseller_email || "",
-          amount: valor,
-          type: "credit",
-          description: `Recarga PIX Inter PJ #${txid}`,
-          created_at: item.horario || new Date().toISOString()
-        }, { onConflict: "id" });
+        let resellerEmail = String(item.reseller_email || item.pagador?.email || "").trim();
+        if (!resellerEmail && (item.pagador?.cnpj || item.pagador?.cpf)) {
+          const cleanDoc = String(item.pagador.cnpj || item.pagador.cpf).replace(/\D/g, "");
+          if (cleanDoc) {
+            const { data: matchedUsers } = await supabase
+              .from("users")
+              .select("email, cnpj")
+              .limit(100);
+            const matched = (matchedUsers || []).find(
+              (u) => String(u.cnpj || "").replace(/\D/g, "") === cleanDoc
+            );
+            if (matched?.email) resellerEmail = matched.email;
+          }
+        }
+
+        if (resellerEmail) {
+          const { error: creditErr } = await supabase.rpc("credit_reseller_wallet", {
+            p_email: resellerEmail,
+            p_amount: valor,
+            p_description: `Recarga PIX Inter PJ #${txid}`,
+            p_txid: txid,
+          });
+          if (creditErr) {
+            console.error("Erro ao creditar carteira via Inter webhook:", creditErr);
+          }
+        } else {
+          console.warn(`Recarga Inter ${txid} sem e-mail identificado para crédito automático.`);
+        }
       }
 
-      // 2. Verificar se é Pagamento de Pedido
+      // 2. Verificar se é Pagamento de Pedido (validando total mínimo do pedido)
       if (txid.startsWith("PED") || txid.startsWith("ORD")) {
-        await supabase
+        const orderId = txid.replace("PED-", "").replace("PED", "ORD-");
+        const { data: ord } = await supabase
           .from("orders")
-          .update({
-            status: "pagamento_confirmado",
-            payment_status: "paid",
-            paid_at: item.horario || new Date().toISOString()
-          })
-          .eq("id", txid.replace("PED-", "").replace("PED", "ORD-"));
+          .select("id, total")
+          .eq("id", orderId)
+          .maybeSingle();
+
+        if (ord && valor + 0.05 >= Number(ord.total || 0)) {
+          await supabase
+            .from("orders")
+            .update({
+              status: "pagamento_confirmado",
+              payment_status: "paid",
+              paid_at: item.horario || new Date().toISOString(),
+            })
+            .eq("id", orderId);
+        }
       }
     }
 

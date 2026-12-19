@@ -2,6 +2,72 @@ import { createClient } from '@supabase/supabase-js';
 import { applyCors, getSupabaseServerConfig, requireSupabaseUser } from '../_lib/auth.js';
 
 const ALLOWED_BUCKETS = new Set(['product-images', 'labels', 'vectors']);
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Inspects leading magic bytes/text signatures instead of trusting client MIME strings.
+ * @param {Buffer} buffer
+ * @param {string} targetBucket
+ * @returns {{ contentType: string, ext: string } | null}
+ */
+export function detectSafeFileSignature(buffer, targetBucket) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null;
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return { contentType: 'image/png', ext: 'png' };
+  }
+
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { contentType: 'image/jpeg', ext: 'jpg' };
+  }
+
+  // WEBP: RIFF....WEBP
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { contentType: 'image/webp', ext: 'webp' };
+  }
+
+  if (targetBucket === 'labels' || targetBucket === 'vectors') {
+    // PDF: %PDF-
+    if (buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
+      return { contentType: 'application/pdf', ext: 'pdf' };
+    }
+  }
+
+  if (targetBucket === 'vectors') {
+    // ZIP (CDR/DXF packs): PK\x03\x04
+    if (buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04) {
+      return { contentType: 'application/zip', ext: 'zip' };
+    }
+    const headText = buffer.subarray(0, Math.min(buffer.length, 512)).toString('utf8').trimStart();
+    if (/^(?:<\?xml[\s\S]*?)?<svg[\s>]/i.test(headText) && !/<script|on\w+\s*=/i.test(headText)) {
+      return { contentType: 'image/svg+xml', ext: 'svg' };
+    }
+    if (headText.startsWith('%!PS-Adobe')) {
+      return { contentType: 'application/postscript', ext: 'eps' };
+    }
+    if (/^0\s+SECTION\b/i.test(headText) || /^999\s+/i.test(headText)) {
+      return { contentType: 'image/x-dxf', ext: 'dxf' };
+    }
+  }
+
+  return null;
+}
 
 export default async function handler(req, res) {
   applyCors(req, res, 'GET,OPTIONS,POST');
@@ -31,53 +97,72 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Bucket de armazenamento inválido.' });
     }
 
-    if (!fileBase64) {
+    if (targetBucket === 'product-images' && !auth.isAdmin) {
+      return res.status(403).json({ error: 'Apenas administradores podem publicar imagens no catálogo.' });
+    }
+
+    if (!fileBase64 || typeof fileBase64 !== 'string') {
       return res.status(400).json({ error: 'Nenhum arquivo enviado (fileBase64 obrigatório).' });
     }
 
-    // Extract raw base64 and mime type
-    const mimeMatch = fileBase64.match(/^data:([^;]+);base64,/);
-    const contentType = mimeMatch ? mimeMatch[1] : 'image/webp';
-    const rawData = fileBase64.replace(/^data:[^;]+;base64,/, '');
+    const rawData = fileBase64.replace(/^data:[^;]+;base64,/, '').trim();
     const buffer = Buffer.from(rawData, 'base64');
 
-    if (buffer.length > 5 * 1024 * 1024) {
-      return res.status(400).json({ error: 'Arquivo excede o limite máximo permitido de 5MB.' });
+    if (!buffer.length || buffer.length > MAX_UPLOAD_BYTES) {
+      return res.status(400).json({ error: 'Arquivo inválido ou excede o limite máximo permitido de 5MB.' });
     }
 
-    const cleanBaseName = (fileName || 'produto')
+    const detected = detectSafeFileSignature(buffer, targetBucket);
+    if (!detected) {
+      return res.status(400).json({ error: 'Tipo de arquivo não suportado ou assinatura binária inválida.' });
+    }
+
+    const cleanBaseName = (fileName || 'arquivo')
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 30);
 
-    const ext = contentType.includes('png') ? 'png' : (contentType.includes('jpeg') ? 'jpg' : 'webp');
-    const uniquePath = `catalog/${Date.now()}-${cleanBaseName || 'item'}.${ext}`;
+    const folderPrefix = targetBucket === 'product-images' ? 'catalog' : auth.user.id;
+    const uniquePath = `${folderPrefix}/${Date.now()}-${cleanBaseName || 'item'}.${detected.ext}`;
 
     const adminSupabase = createClient(SUPABASE_URL, SERVICE_KEY);
 
     const { error } = await adminSupabase.storage
       .from(targetBucket)
       .upload(uniquePath, buffer, {
-        contentType,
-        upsert: true
+        contentType: detected.contentType,
+        upsert: false
       });
 
     if (error) {
       console.error('[Supabase Storage Upload Error]:', error);
-      return res.status(500).json({ error: error.message || 'Erro ao salvar imagem no Storage.' });
+      return res.status(500).json({ error: error.message || 'Erro ao salvar arquivo no Storage.' });
     }
 
-    const { data: { publicUrl } } = adminSupabase.storage
-      .from(targetBucket)
-      .getPublicUrl(uniquePath);
+    let resolvedUrl = null;
+    if (targetBucket === 'product-images') {
+      const { data: { publicUrl } } = adminSupabase.storage
+        .from(targetBucket)
+        .getPublicUrl(uniquePath);
+      resolvedUrl = publicUrl;
+    } else {
+      const { data: signedData, error: signErr } = await adminSupabase.storage
+        .from(targetBucket)
+        .createSignedUrl(uniquePath, 3600);
+      if (signErr) {
+        return res.status(500).json({ error: 'Arquivo salvo, mas falha ao gerar URL assinada.' });
+      }
+      resolvedUrl = signedData?.signedUrl || null;
+    }
 
     return res.status(200).json({
       success: true,
-      url: publicUrl,
+      url: resolvedUrl,
       path: uniquePath,
       bucket: targetBucket,
+      contentType: detected.contentType,
       size: buffer.length
     });
   } catch (err) {

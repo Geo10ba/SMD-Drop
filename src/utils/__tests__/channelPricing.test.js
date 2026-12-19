@@ -3,7 +3,8 @@ import {
   SALES_CHANNELS, 
   getChannelFees, 
   calculateRealProfit, 
-  calculateBreakEvenAndSuggestions
+  calculateBreakEvenAndSuggestions,
+  calculateSafeWholesalePrice
 } from '../channelPricing';
 
 describe('channelPricing - Motor de Precificação e Taxas de Marketplace', () => {
@@ -103,5 +104,42 @@ describe('channelPricing - Motor de Precificação e Taxas de Marketplace', () =
     });
     expect(res.extraShippingCost).toBe(22.50);
     expect(res.netProfit).toBeCloseTo(120 - 40 - 22.5 - (120 * 0.0399), 2);
+  });
+
+  it('deve calcular atacado seguro entre piso fabril W_min e teto do revendedor W_max', () => {
+    const calc = calculateSafeWholesalePrice({
+      suggestedRetailPrice: 120.00,
+      estimatedCost: 22.00,
+      channelId: 'shopee_fge',
+      targetFactoryProfit: 12.00,
+      factoryTaxRatePct: 6.0,
+      targetResellerProfit: 15.00,
+      resellerTaxRatePct: 4.0
+    });
+
+    // W_min = (22 + 12) / (1 - 0.06) = 36.17
+    expect(calc.minFactoryWholesale).toBeCloseTo(36.17, 2);
+    // W_max = 120 - (24 + 4) - 15 - 4.8 = 72.20
+    expect(calc.maxResellerWholesale).toBeCloseTo(72.20, 2);
+    expect(calc.isViable).toBe(true);
+    expect(calc.wholesalePrice).toBeGreaterThanOrEqual(calc.minFactoryWholesale);
+    expect(calc.wholesalePrice).toBeLessThanOrEqual(calc.maxResellerWholesale);
+    expect(calc.factoryProfit).toBeGreaterThan(12.00);
+    expect(calc.resellerNetProfit).toBeGreaterThan(15.00);
+  });
+
+  it('deve sinalizar inviabilidade quando W_max for menor que W_min', () => {
+    const calc = calculateSafeWholesalePrice({
+      suggestedRetailPrice: 50.00,
+      estimatedCost: 30.00,
+      channelId: 'shopee_fge',
+      targetFactoryProfit: 10.00,
+      factoryTaxRatePct: 6.0,
+      targetResellerProfit: 10.00
+    });
+
+    expect(calc.isViable).toBe(false);
+    expect(calc.maxResellerWholesale).toBeLessThan(calc.minFactoryWholesale);
+    expect(calc.wholesalePrice).toBe(calc.minFactoryWholesale);
   });
 });

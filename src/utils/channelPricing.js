@@ -27,12 +27,16 @@ export const SALES_CHANNELS = {
   },
   shopee_standard: {
     id: 'shopee_standard',
-    name: 'Shopee Padrão',
+    name: 'Shopee Padrão (CNPJ / Até R$ 100 teto)',
     badge: 'Shopee',
     commissionPct: 14.0, // 14%
-    fixedFeePerItem: 4.00, // R$ 4,00 por item
+    fixedFeePerItem: 4.00, // R$ 4,00 por item (CNPJ)
     maxCommissionCap: 100.00,
-    description: 'Comissão de 14% + R$ 4,00 por item vendido.'
+    tiers: [
+      { maxPrice: 79.99, commissionPct: 14.0, fixedFee: 4.00 },
+      { maxPrice: Infinity, commissionPct: 14.0, fixedFee: 4.00, maxCommissionCap: 100.00 }
+    ],
+    description: 'Comissão de 14% (teto R$ 100/item) + R$ 4,00 por item vendido.'
   },
   shopee_fge: {
     id: 'shopee_fge',
@@ -41,7 +45,11 @@ export const SALES_CHANNELS = {
     commissionPct: 20.0, // 14% comissão + 6% programa FGE
     fixedFeePerItem: 4.00,
     maxCommissionCap: 100.00,
-    description: '20% (14% comissão + 6% Programa de Frete Grátis Extra) + R$ 4,00 fixa. Maior conversão com cupons da Shopee.'
+    tiers: [
+      { maxPrice: 79.99, commissionPct: 20.0, fixedFee: 4.00 },
+      { maxPrice: Infinity, commissionPct: 20.0, fixedFee: 4.00, maxCommissionCap: 100.00 }
+    ],
+    description: '20% (14% comissão + 6% Programa FGE, teto comissão R$ 100/item) + R$ 4,00 fixa.'
   },
   amazon_br: {
     id: 'amazon_br',
@@ -255,5 +263,53 @@ export function calculateBreakEvenAndSuggestions({
     breakEvenMinPrice: Math.round(minPriceBreakEven * 100) / 100,
     competitivePrice15: Math.round(priceCompetitive15 * 100) / 100,
     lucrativePrice30: Math.round(priceLucrative30 * 100) / 100
+  };
+}
+
+/**
+ * Calcula o preço de atacado seguro entre o piso da fábrica e o teto do revendedor.
+ * Piso fábrica: W_min = (C + LF) / (1 - TF)
+ * Teto revendedor: W_max = P - F(P) - LR - (P * taxReseller)
+ */
+export function calculateSafeWholesalePrice({
+  suggestedRetailPrice,
+  estimatedCost = 0,
+  channelId = 'shopee_fge',
+  targetFactoryProfit = 0,
+  factoryTaxRatePct = 6.0,
+  targetResellerProfit = 0,
+  resellerTaxRatePct = 0.0,
+  packagingCost = 0,
+  extraShippingCost = 0
+} = {}) {
+  const P = Math.max(0, Number(suggestedRetailPrice) || 0);
+  const C = Math.max(0, Number(estimatedCost) || 0);
+  const LF = Math.max(0, Number(targetFactoryProfit) || 0);
+  const TF = Math.min(Math.max(0, Number(factoryTaxRatePct) || 0) / 100, 0.95);
+  const LR = Math.max(0, Number(targetResellerProfit) || 0);
+  const TR = Math.max(0, Number(resellerTaxRatePct) || 0) / 100;
+  const extraCosts = Math.max(0, Number(packagingCost) || 0) + Math.max(0, Number(extraShippingCost) || 0);
+
+  const minFactoryWholesale = Math.round((((C + LF) / (1 - TF))) * 100) / 100;
+  const channelFees = getChannelFees(channelId, P);
+  const resellerTaxAmount = P * TR;
+  const maxResellerWholesale = Math.round((P - channelFees.totalChannelFee - extraCosts - LR - resellerTaxAmount) * 100) / 100;
+
+  const isViable = P > 0 && maxResellerWholesale >= minFactoryWholesale;
+  const rawWholesale = isViable
+    ? (minFactoryWholesale + maxResellerWholesale) / 2
+    : minFactoryWholesale;
+  const wholesalePrice = Math.round(Math.max(0, rawWholesale) * 100) / 100;
+
+  const factoryProfit = Math.round((wholesalePrice * (1 - TF) - C) * 100) / 100;
+  const resellerNetProfit = Math.round((P - wholesalePrice - channelFees.totalChannelFee - extraCosts - resellerTaxAmount) * 100) / 100;
+
+  return {
+    wholesalePrice,
+    minFactoryWholesale,
+    maxResellerWholesale,
+    factoryProfit,
+    resellerNetProfit,
+    isViable
   };
 }
