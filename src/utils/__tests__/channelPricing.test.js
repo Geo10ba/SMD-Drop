@@ -4,7 +4,11 @@ import {
   getChannelFees, 
   calculateRealProfit, 
   calculateBreakEvenAndSuggestions,
-  calculateSafeWholesalePrice
+  calculateSafeWholesalePrice,
+  ADS_SCENARIO_PRESETS,
+  DEFAULT_ADS_CPC,
+  DEFAULT_ADS_CONVERSION_PCT,
+  calculateAdsSimulation
 } from '../channelPricing';
 
 describe('channelPricing - Motor de Precificação e Taxas de Marketplace', () => {
@@ -141,5 +145,47 @@ describe('channelPricing - Motor de Precificação e Taxas de Marketplace', () =
     expect(calc.isViable).toBe(false);
     expect(calc.maxResellerWholesale).toBeLessThan(calc.minFactoryWholesale);
     expect(calc.wholesalePrice).toBe(calc.minFactoryWholesale);
+  });
+
+  it('calibra Simulador de Ads com cenários Otimista (6,54), Base (10,00) e Conservador (16,67) + CPC padrão 0,30/3%', () => {
+    expect(ADS_SCENARIO_PRESETS.optimistic.adsCostPerOrder).toBe(6.54);
+    expect(ADS_SCENARIO_PRESETS.base.adsCostPerOrder).toBe(10.00);
+    expect(ADS_SCENARIO_PRESETS.conservative.adsCostPerOrder).toBe(16.67);
+    expect(DEFAULT_ADS_CPC).toBe(0.30);
+    expect(DEFAULT_ADS_CONVERSION_PCT).toBe(3.0);
+
+    // Exemplo nome 50cm: venda 89.99, lucro sem Ads 29.40
+    const baseSim = calculateAdsSimulation({
+      profitBeforeAds: 29.40,
+      salePrice: 89.99
+    });
+    expect(baseSim.adsMode).toBe('cost_per_order');
+    expect(baseSim.adsCostPerOrder).toBe(10.00);
+    expect(baseSim.netProfitWithAds).toBeCloseTo(19.40, 2);
+    expect(baseSim.meetsMinTarget).toBe(true);
+    expect(baseSim.breakEvenRoas).toBeCloseTo(3.06, 2);
+    expect(baseSim.maxCpcForTarget).toBeCloseTo(0.58, 2);
+
+    const optSim = calculateAdsSimulation({
+      profitBeforeAds: 29.40,
+      salePrice: 89.99,
+      adsCostPerOrder: ADS_SCENARIO_PRESETS.optimistic.adsCostPerOrder
+    });
+    expect(optSim.netProfitWithAds).toBeCloseTo(22.86, 2);
+
+    const consSim = calculateAdsSimulation({
+      profitBeforeAds: 29.40,
+      salePrice: 89.99,
+      adsCostPerOrder: ADS_SCENARIO_PRESETS.conservative.adsCostPerOrder
+    });
+    expect(consSim.netProfitWithAds).toBeCloseTo(12.73, 2);
+
+    const cpcDefaultSim = calculateAdsSimulation({
+      profitBeforeAds: 29.40,
+      salePrice: 89.99,
+      adsMode: 'cpc_conversion'
+    });
+    expect(cpcDefaultSim.adsCostPerOrder).toBeCloseTo(10.00, 2);
+    expect(cpcDefaultSim.netProfitWithAds).toBeCloseTo(19.40, 2);
   });
 });

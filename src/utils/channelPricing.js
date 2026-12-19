@@ -313,3 +313,74 @@ export function calculateSafeWholesalePrice({
     isViable
   };
 }
+
+export const DEFAULT_ADS_CPC = 0.30;
+export const DEFAULT_ADS_CONVERSION_PCT = 3.0;
+export const DEFAULT_ADS_MIN_PROFIT_TARGET = 10.00;
+
+export const ADS_SCENARIO_PRESETS = {
+  optimistic: {
+    id: 'optimistic',
+    label: 'Otimista',
+    adsCostPerOrder: 6.54,
+    description: 'Loja já estabelecida (custo real com histórico)'
+  },
+  base: {
+    id: 'base',
+    label: 'Base',
+    adsCostPerOrder: 10.00,
+    description: 'Loja nova, sem histórico'
+  },
+  conservative: {
+    id: 'conservative',
+    label: 'Conservador',
+    adsCostPerOrder: 16.67,
+    description: 'CPC R$ 0,50 ÷ conversão 3%'
+  }
+};
+
+/**
+ * Simula impacto de tráfego pago por pedido (modo Custo/Pedido ou modo CPC + Conversão %).
+ */
+export function calculateAdsSimulation({
+  profitBeforeAds,
+  salePrice,
+  adsMode = 'cost_per_order',
+  adsCostPerOrder = ADS_SCENARIO_PRESETS.base.adsCostPerOrder,
+  cpc = DEFAULT_ADS_CPC,
+  conversionPct = DEFAULT_ADS_CONVERSION_PCT,
+  minProfitTarget = DEFAULT_ADS_MIN_PROFIT_TARGET
+} = {}) {
+  const beforeAds = Number(profitBeforeAds) || 0;
+  const price = Math.max(0, Number(salePrice) || 0);
+  const convPct = Math.max(0.1, Number(conversionPct) || DEFAULT_ADS_CONVERSION_PCT);
+  const safeCpc = Math.max(0, Number(cpc) || 0);
+  const targetProfit = Math.max(0, Number(minProfitTarget) || 0);
+
+  const effectiveAdsCost = adsMode === 'cpc_conversion'
+    ? Math.round((safeCpc / (convPct / 100)) * 100) / 100
+    : Math.round(Math.max(0, Number(adsCostPerOrder) || 0) * 100) / 100;
+
+  const netProfitWithAds = Math.round((beforeAds - effectiveAdsCost) * 100) / 100;
+  const netMarginWithAdsPct = price > 0 ? Math.round(((netProfitWithAds / price) * 100) * 10) / 10 : 0;
+  const breakEvenRoas = beforeAds > 0 && price > 0 ? Math.round((price / beforeAds) * 100) / 100 : null;
+  const currentRoas = effectiveAdsCost > 0 && price > 0 ? Math.round((price / effectiveAdsCost) * 100) / 100 : null;
+  const maxCpcForTarget = beforeAds > targetProfit
+    ? Math.round(((beforeAds - targetProfit) * (convPct / 100)) * 100) / 100
+    : 0;
+
+  return {
+    adsMode,
+    adsCostPerOrder: effectiveAdsCost,
+    cpc: safeCpc,
+    conversionPct: convPct,
+    profitBeforeAds: Math.round(beforeAds * 100) / 100,
+    netProfitWithAds,
+    netMarginWithAdsPct,
+    breakEvenRoas,
+    currentRoas,
+    maxCpcForTarget,
+    meetsMinTarget: netProfitWithAds >= targetProfit,
+    isLoss: netProfitWithAds < 0
+  };
+}

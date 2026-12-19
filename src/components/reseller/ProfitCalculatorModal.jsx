@@ -23,8 +23,12 @@ import {
 import { 
   SALES_CHANNELS, 
   TAX_REGIMES, 
+  ADS_SCENARIO_PRESETS,
+  DEFAULT_ADS_CPC,
+  DEFAULT_ADS_CONVERSION_PCT,
   calculateRealProfit, 
-  calculateBreakEvenAndSuggestions 
+  calculateBreakEvenAndSuggestions,
+  calculateAdsSimulation
 } from '../../utils/channelPricing';
 
 export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }) => {
@@ -59,6 +63,13 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
   const [returnLossPct, setReturnLossPct] = useState(0.0);
   const [adsAcosPct, setAdsAcosPct] = useState(0.0);
 
+  // Simulador de Ads (Abertura no modo Custo/Pedido com cenário Base R$ 10,00)
+  const [adsMode, setAdsMode] = useState('cost_per_order'); // 'cost_per_order' | 'cpc_conversion'
+  const [activeAdsScenario, setActiveAdsScenario] = useState('base');
+  const [adsCostPerOrder, setAdsCostPerOrder] = useState(ADS_SCENARIO_PRESETS.base.adsCostPerOrder);
+  const [adsCpc, setAdsCpc] = useState(DEFAULT_ADS_CPC);
+  const [adsConversionPct, setAdsConversionPct] = useState(DEFAULT_ADS_CONVERSION_PCT);
+
   // Active tax rate
   const activeTaxRate = taxRegimeId === 'custom' 
     ? Number(customTaxRate) 
@@ -91,6 +102,25 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
   }, [cost, salePrice, channelId, packagingCost, extraShippingCost, activeTaxRate, returnLossPct, adsAcosPct]);
 
   const projectedMonthlyProfit = profitResult.netProfit * monthlyVolume;
+
+  const adsSimulation = useMemo(() => {
+    return calculateAdsSimulation({
+      profitBeforeAds: profitResult.netProfit + profitResult.adsAmount,
+      salePrice: profitResult.salePrice,
+      adsMode,
+      adsCostPerOrder,
+      cpc: adsCpc,
+      conversionPct: adsConversionPct
+    });
+  }, [profitResult.netProfit, profitResult.adsAmount, profitResult.salePrice, adsMode, adsCostPerOrder, adsCpc, adsConversionPct]);
+
+  const handleSelectAdsScenario = (scenarioId) => {
+    const preset = ADS_SCENARIO_PRESETS[scenarioId];
+    if (!preset) return;
+    setAdsMode('cost_per_order');
+    setActiveAdsScenario(scenarioId);
+    setAdsCostPerOrder(preset.adsCostPerOrder);
+  };
 
   const handleApplyToCatalog = () => {
     if (onApplyPrice) {
@@ -427,6 +457,137 @@ export const ProfitCalculatorModal = ({ product, isOpen, onClose, onApplyPrice }
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Simulador de Ads (Calibrado para Loja Nova x Estabelecida) */}
+              <div className="bg-[var(--bg-surface-hover)] border border-indigo-500/30 rounded-xl p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-extrabold text-[11px] text-[var(--text-main)] uppercase tracking-wider flex items-center gap-1.5">
+                      <Zap size={14} className="text-amber-500" /> Simulador de Ads (Custo por Pedido)
+                    </span>
+                    <span className="text-[10px] text-[var(--text-muted)] block">
+                      Loja nova costuma pagar mais por pedido no começo; o cenário otimista é de loja já estabelecida.
+                    </span>
+                  </div>
+                  <div className="inline-flex rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] p-0.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setAdsMode('cost_per_order')}
+                      className={`px-2 py-1 rounded-md transition ${
+                        adsMode === 'cost_per_order' ? 'bg-amber-500 text-slate-950' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      Custo / Pedido
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdsMode('cpc_conversion')}
+                      className={`px-2 py-1 rounded-md transition ${
+                        adsMode === 'cpc_conversion' ? 'bg-amber-500 text-slate-950' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      CPC + Conversão %
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3 Cenários clicáveis (todos editáveis) */}
+                <div className="grid grid-cols-3 gap-2">
+                  {Object.values(ADS_SCENARIO_PRESETS).map((preset) => {
+                    const isSelected = adsMode === 'cost_per_order' && activeAdsScenario === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleSelectAdsScenario(preset.id)}
+                        className={`p-2 rounded-lg border text-left transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-amber-500/15 border-amber-500 ring-1 ring-amber-500/40'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-color)] hover:border-amber-400'
+                        }`}
+                        title={preset.description}
+                      >
+                        <span className="text-[10px] font-bold text-[var(--text-muted)] block">{preset.label}</span>
+                        <span className="font-mono font-extrabold text-xs text-[var(--text-main)]">
+                          R$ {preset.adsCostPerOrder.toFixed(2).replace('.', ',')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {adsMode === 'cost_per_order' ? (
+                  <div>
+                    <label className="block font-bold text-[10px] text-[var(--text-muted)] uppercase mb-1">
+                      Custo de Ads por Pedido Editável (R$)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={adsCostPerOrder}
+                      onChange={(e) => {
+                        setActiveAdsScenario('custom');
+                        setAdsCostPerOrder(Math.max(0, Number(e.target.value) || 0));
+                      }}
+                      className="w-full bg-[var(--bg-surface)] border border-[var(--border-color)] p-2 rounded-lg font-mono text-xs font-bold text-[var(--text-main)]"
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold text-[10px] text-[var(--text-muted)] uppercase mb-1">
+                        CPC Médio (R$)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={adsCpc}
+                        onChange={(e) => setAdsCpc(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full bg-[var(--bg-surface)] border border-[var(--border-color)] p-2 rounded-lg font-mono text-xs font-bold text-[var(--text-main)]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-[10px] text-[var(--text-muted)] uppercase mb-1">
+                        Conversão (%)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.1"
+                        value={adsConversionPct}
+                        onChange={(e) => setAdsConversionPct(Math.max(0.1, Number(e.target.value) || 0.1))}
+                        className="w-full bg-[var(--bg-surface)] border border-[var(--border-color)] p-2 rounded-lg font-mono text-xs font-bold text-[var(--text-main)]"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Resultado imediato com Ads + ROAS de equilíbrio e CPC máximo */}
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-lg p-2.5 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[var(--text-muted)] font-semibold">Lucro Líquido com Ads (R$ {adsSimulation.adsCostPerOrder.toFixed(2).replace('.', ',')}/ped):</span>
+                    <span className={`font-mono font-black text-sm ${
+                      adsSimulation.isLoss
+                        ? 'text-rose-500'
+                        : adsSimulation.meetsMinTarget
+                        ? 'text-emerald-500'
+                        : 'text-amber-500'
+                    }`}>
+                      R$ {adsSimulation.netProfitWithAds.toFixed(2).replace('.', ',')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+                    <span>
+                      ROAS de equilíbrio: <strong className="font-mono text-[var(--text-main)]">{adsSimulation.breakEvenRoas ? `${adsSimulation.breakEvenRoas.toFixed(2)}x` : 'N/A'}</strong>
+                    </span>
+                    <span>
+                      CPC máx (lucro ≥ R$ 10): <strong className="font-mono text-[var(--text-main)]">R$ {adsSimulation.maxCpcForTarget.toFixed(2).replace('.', ',')}</strong>
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
 
