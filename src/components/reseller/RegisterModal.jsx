@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 
 export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpenLegalModal }) => {
-  const { registerReseller, loginAsReseller, showNotification } = useStore();
+  const { registerReseller, loginAsReseller, requestPasswordReset, updateAccountPassword, setIsPasswordRecovery } = useStore();
 
   const [activeTab, setActiveTab] = useState(initialMode);
 
@@ -28,6 +28,7 @@ export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpe
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetSent, setResetSent] = useState(false);
 
   // Eye toggles for passwords
   const [showPassword, setShowPassword] = useState(false);
@@ -44,6 +45,7 @@ export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpe
     if (isOpen) {
       setActiveTab(initialMode || 'register');
       setErrorMessage('');
+      setResetSent(false);
     }
   }, [initialMode, isOpen]);
 
@@ -168,6 +170,60 @@ export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpe
     }
   };
 
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMessage('');
+
+    if (!email.trim() || !email.includes('@')) {
+      setErrorMessage('Por favor, informe o e-mail da sua conta.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await requestPasswordReset(email.trim().toLowerCase());
+      if (res?.success) {
+        setResetSent(true);
+      } else {
+        setErrorMessage(res?.error || 'Não foi possível enviar o link de recuperação.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e) => {
+    e.preventDefault();
+    setErrorMessage('');
+
+    if (!password || password.length < 6) {
+      setErrorMessage('A nova senha deve conter no mínimo 6 caracteres.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setErrorMessage('As senhas digitadas não coincidem.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await updateAccountPassword(password);
+      if (res?.success) {
+        setPassword('');
+        setConfirmPassword('');
+        if (typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
+          window.history.replaceState(null, '', '#catalogo');
+        }
+        onClose();
+      } else {
+        setErrorMessage(res?.error || 'Não foi possível atualizar a senha.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return createPortal(
     <div className="fixed inset-0 z-[9990] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
       <div className="bg-[var(--bg-surface)] border border-[var(--border-color)] rounded-2xl max-w-2xl w-full max-h-[95vh] flex flex-col p-6 sm:p-7 shadow-2xl relative my-auto">
@@ -229,9 +285,18 @@ export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpe
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[var(--text-muted)] uppercase mb-1 flex items-center gap-1">
-                <Lock size={13} className="text-amber-500" /> Senha de Acesso *
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-[var(--text-muted)] uppercase flex items-center gap-1">
+                  <Lock size={13} className="text-amber-500" /> Senha de Acesso *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => { setActiveTab('forgot'); setErrorMessage(''); setResetSent(false); }}
+                  className="text-[11px] font-bold text-amber-500 hover:underline"
+                >
+                  Esqueci minha senha
+                </button>
+              </div>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -275,6 +340,132 @@ export const RegisterModal = ({ isOpen, initialMode = 'register', onClose, onOpe
                 className="text-amber-500 font-bold hover:underline"
               >
                 Cadastre-se gratuitamente em 30s →
+              </button>
+            </div>
+          </form>
+        ) : activeTab === 'forgot' ? (
+          /* TAB 3: FORGOT PASSWORD */
+          <form onSubmit={handleForgotSubmit} className="space-y-4 text-xs">
+            <div className="bg-[var(--bg-surface-hover)] border border-[var(--border-color)] rounded-xl p-3.5 text-[var(--text-muted)] leading-relaxed">
+              Informe o e-mail cadastrado abaixo para receber um link seguro de redefinição de senha.
+            </div>
+
+            {resetSent ? (
+              <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 p-4 rounded-xl flex items-start gap-2.5 text-xs">
+                <CheckCircle2 size={18} className="shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Link de redefinição enviado para {email}!</p>
+                  <p className="mt-1 opacity-90">Abra o e-mail e clique no link para escolher sua nova senha.</p>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-xs font-bold text-[var(--text-muted)] uppercase mb-1 flex items-center gap-1">
+                    <Mail size={13} className="text-amber-500" /> E-mail Cadastrado *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="ex: contato@sualoja.com.br"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="input-field font-semibold text-sm py-2.5"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="btn-gold w-full py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Enviando link...' : 'Enviar Link de Redefinição'}
+                </button>
+              </>
+            )}
+
+            <div className="text-center pt-2 border-t border-[var(--border-color)]">
+              <button
+                type="button"
+                onClick={() => { setActiveTab('login'); setErrorMessage(''); setResetSent(false); }}
+                className="text-amber-500 font-bold hover:underline"
+              >
+                ← Voltar para Entrar na Conta
+              </button>
+            </div>
+          </form>
+        ) : activeTab === 'reset' ? (
+          /* TAB 4: SET NEW PASSWORD (FROM RECOVERY LINK) */
+          <form onSubmit={handleResetPasswordSubmit} className="space-y-4 text-xs">
+            <div className="bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 rounded-xl p-3.5 text-xs font-medium">
+              Escolha uma nova senha de acesso (mínimo 6 caracteres) para sua conta.
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--text-muted)] uppercase mb-1 flex items-center gap-1">
+                <Lock size={13} className="text-amber-500" /> Nova Senha *
+              </label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  placeholder="Mínimo 6 caracteres"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="input-field font-semibold pr-9 py-2.5"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-2.5 top-3 text-[var(--text-muted)] hover:text-amber-500 transition-colors"
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[var(--text-muted)] uppercase mb-1 flex items-center gap-1">
+                <Lock size={13} className="text-amber-500" /> Confirmar Nova Senha *
+              </label>
+              <div className="relative">
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  required
+                  placeholder="Repita a nova senha"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="input-field font-semibold pr-9 py-2.5"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                  className="absolute right-2.5 top-3 text-[var(--text-muted)] hover:text-amber-500 transition-colors"
+                >
+                  {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="btn-gold w-full py-3 rounded-xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
+            >
+              {isSubmitting ? 'Salvando nova senha...' : 'Salvar Nova Senha e Entrar'}
+            </button>
+
+            <div className="text-center pt-2 border-t border-[var(--border-color)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPasswordRecovery(false);
+                  setActiveTab('login');
+                  setErrorMessage('');
+                }}
+                className="text-amber-500 font-bold hover:underline"
+              >
+                Cancelar e voltar ao login
               </button>
             </div>
           </form>

@@ -241,6 +241,50 @@ export const signInWithSupabase = async ({ email, password }) => {
 };
 
 /**
+ * Envia e-mail de redefinição de senha via Supabase Auth
+ */
+export const sendPasswordResetEmail = async (email) => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, error: 'Supabase não inicializado' };
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { success: false, error: 'Informe um e-mail válido.' };
+  }
+  try {
+    const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo
+    });
+    if (error) {
+      return { success: false, error: error.message };
+    }
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+};
+
+/**
+ * Atualiza a senha do usuário autenticado (usado após link de recuperação)
+ */
+export const updatePasswordWithSupabase = async (newPassword) => {
+  const client = getSupabaseClient();
+  if (!client) return { success: false, error: 'Supabase não inicializado' };
+  if (!newPassword || String(newPassword).length < 6) {
+    return { success: false, error: 'A nova senha deve ter no mínimo 6 caracteres.' };
+  }
+  try {
+    const { data, error } = await client.auth.updateUser({ password: newPassword });
+    if (error) {
+      return { success: false, error: error.message };
+    }
+    return { success: true, user: data?.user || null };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+};
+
+/**
  * Encerra sessão do Supabase Auth
  */
 export const signOutWithSupabase = async () => {

@@ -4,14 +4,17 @@ import { useStore } from '../../context/StoreContext';
 import { Lock, Mail, Key, ShieldCheck, Factory, AlertCircle } from 'lucide-react';
 
 export const AdminLoginModal = ({ isOpen, onClose, onOpenRegister }) => {
-  const { loginAsAdmin } = useStore();
+  const { loginAsAdmin, requestPasswordReset } = useStore();
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [resetMessage, setResetMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
+      setErrorMsg('');
+      setResetMessage('');
       const prevOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
       return () => {
@@ -95,10 +98,38 @@ export const AdminLoginModal = ({ isOpen, onClose, onOpenRegister }) => {
               </span>
             </div>
 
+            {resetMessage && (
+              <div className="bg-emerald-500/10 border border-emerald-500/30 p-3 rounded-xl text-xs text-emerald-600 dark:text-emerald-400">
+                {resetMessage}
+              </div>
+            )}
+
             <div>
-              <label className="block font-bold text-[var(--text-muted)] uppercase mb-1">
-                Senha de Acesso
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-bold text-[var(--text-muted)] uppercase">
+                  Senha de Acesso
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setErrorMsg('');
+                    setResetMessage('');
+                    if (!emailInput.trim() || !emailInput.includes('@')) {
+                      setErrorMsg('Informe seu e-mail de administrador acima para receber o link de redefinição.');
+                      return;
+                    }
+                    const res = await requestPasswordReset(emailInput.trim());
+                    if (res?.success) {
+                      setResetMessage(`Link de redefinição enviado para ${emailInput.trim()}. Verifique seu e-mail.`);
+                    } else {
+                      setErrorMsg(res?.error || 'Não foi possível enviar o link de recuperação.');
+                    }
+                  }}
+                  className="text-[11px] font-bold text-amber-500 hover:underline"
+                >
+                  Esqueci minha senha
+                </button>
+              </div>
               <div className="relative">
                 <Key size={16} className="absolute left-3 top-3 text-[var(--text-muted)]" />
                 <input

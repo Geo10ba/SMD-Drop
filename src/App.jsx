@@ -34,6 +34,7 @@ function MainApp() {
     viewMode, 
     setViewMode,
     currentUser,
+    isPasswordRecovery,
     showNotification,
     isMagicImportOpen, 
     magicImportInitialData, 
@@ -133,8 +134,23 @@ function MainApp() {
     window.location.hash = `#${path}`;
   };
 
+  // Abrir modal de redefinição quando o usuário retorna pelo link de recuperação do Supabase
+  useEffect(() => {
+    if (isPasswordRecovery) {
+      setAuthMode('reset');
+      setIsRegisterOpen(true);
+    }
+  }, [isPasswordRecovery]);
+
   // Sync state changes to window.location.hash
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const rawHash = window.location.hash || '';
+      if (rawHash.includes('type=recovery') || rawHash.includes('access_token=')) {
+        return;
+      }
+    }
+
     let targetPath = 'catalogo';
     if (viewMode === 'factory') {
       if (isFulfillmentOpen) targetPath = 'fabrica/expedicao';

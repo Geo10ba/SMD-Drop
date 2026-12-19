@@ -9,6 +9,8 @@ import {
   signUpWithSupabase,
   signInWithSupabase,
   signOutWithSupabase,
+  sendPasswordResetEmail,
+  updatePasswordWithSupabase,
   getCurrentSupabaseUser,
   subscribeToRealtimeOrders
 } from '../lib/supabase';
@@ -102,6 +104,13 @@ export const StoreProvider = ({ children }) => {
 
   // Admin Auth State & Persistence
   const [adminEmail, setAdminEmail] = useState('geovancalado@gmail.com');
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const h = window.location.hash || '';
+      return h.includes('type=recovery') || h.includes('access_token=');
+    }
+    return false;
+  });
 
   const [currentUser, setCurrentUserState] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -995,6 +1004,48 @@ export const StoreProvider = ({ children }) => {
     }
     showNotification('Sessão encerrada com sucesso.');
   };
+
+  const requestPasswordReset = async (email) => {
+    const res = await sendPasswordResetEmail(email);
+    if (!res.success) {
+      showNotification(res.error || 'Não foi possível enviar o e-mail de recuperação.', 'error');
+      return { success: false, error: res.error };
+    }
+    showNotification('📧 E-mail de redefinição enviado! Verifique sua caixa de entrada e spam.', 'success');
+    return { success: true };
+  };
+
+  const updateAccountPassword = async (newPassword) => {
+    const res = await updatePasswordWithSupabase(newPassword);
+    if (!res.success) {
+      showNotification(res.error || 'Não foi possível atualizar a senha.', 'error');
+      return { success: false, error: res.error };
+    }
+    setIsPasswordRecovery(false);
+    const cloudUser = await getCurrentSupabaseUser();
+    if (cloudUser) {
+      setCurrentUser(cloudUser);
+      const isAdminUser =
+        cloudUser.role === 'admin' ||
+        (cloudUser.email || '').toLowerCase() === adminEmail.toLowerCase();
+      setViewMode(isAdminUser ? 'factory' : 'reseller');
+    }
+    showNotification('🔐 Senha redefinida com sucesso! Você já está autenticado.', 'success');
+    return { success: true };
+  };
+
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return;
+    const { data: { subscription } } = client.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+      }
+    });
+    return () => {
+      subscription?.unsubscribe();
+    };
+  }, []);
 
   // User Management Functions
   const updateUserStatus = (userId, newStatus, newTier, newDiscount) => {
@@ -2469,6 +2520,10 @@ export const StoreProvider = ({ children }) => {
         loginAsAdmin,
         loginAsReseller,
         registerReseller,
+        requestPasswordReset,
+        updateAccountPassword,
+        isPasswordRecovery,
+        setIsPasswordRecovery,
         logout,
         categories,
         addCategory,
