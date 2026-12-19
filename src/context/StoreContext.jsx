@@ -2594,27 +2594,41 @@ export const StoreProvider = ({ children }) => {
     }
 
     try {
-      const { error } = await client.from('products').delete().in('id', productIds);
-      if (error) {
-        if (removedItems.length > 0) {
-          setProducts((prev) => [...removedItems, ...prev]);
-        }
-        showNotification(`Erro ao excluir rascunhos no banco: ${error.message}`, 'error');
-        return false;
+      // Divide em lotes de 80 IDs para nunca estourar limite de URL no PostgREST ao excluir centenas de rascunhos
+      const CHUNK_SIZE = 80;
+      const chunks = [];
+      for (let i = 0; i < productIds.length; i += CHUNK_SIZE) {
+        chunks.push(productIds.slice(i, i + CHUNK_SIZE));
       }
 
-      const { data: remainingRows } = await client
-        .from('products')
-        .select('id')
-        .in('id', productIds);
+      for (const batchIds of chunks) {
+        const { error } = await client.from('products').delete().in('id', batchIds);
+        if (error) {
+          if (removedItems.length > 0) {
+            setProducts((prev) => [...removedItems, ...prev]);
+          }
+          showNotification(`Erro ao excluir rascunhos no banco: ${error.message}`, 'error');
+          return false;
+        }
+      }
 
-      if (Array.isArray(remainingRows) && remainingRows.length > 0) {
-        const remainingIds = new Set(remainingRows.map((r) => r.id));
+      const remainingIds = new Set();
+      for (const batchIds of chunks) {
+        const { data: remainingRows } = await client
+          .from('products')
+          .select('id')
+          .in('id', batchIds);
+        if (Array.isArray(remainingRows)) {
+          remainingRows.forEach((r) => remainingIds.add(r.id));
+        }
+      }
+
+      if (remainingIds.size > 0) {
         const restored = removedItems.filter((item) => remainingIds.has(item.id));
         if (restored.length > 0) {
           setProducts((prev) => [...restored, ...prev]);
         }
-        showNotification('Alguns itens não foram apagados por falta de permissão administrativa no banco.', 'error');
+        showNotification('Alguns itens não foram apagados por falta de permissão administrativa no banco. Faça login novamente.', 'error');
         return false;
       }
 
