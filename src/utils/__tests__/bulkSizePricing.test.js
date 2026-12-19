@@ -3,7 +3,8 @@ import {
   DEFAULT_NAME_SIZE_TABLE,
   extractSizeCmFromVariationName,
   applySizeTableToProduct,
-  applySizeTableToProductsBatch
+  applySizeTableToProductsBatch,
+  applyFixedPriceToProductsBatch
 } from '../bulkSizePricing';
 
 describe('bulkSizePricing - Ferramenta em massa por tamanho (Nomes)', () => {
@@ -107,5 +108,52 @@ describe('bulkSizePricing - Ferramenta em massa por tamanho (Nomes)', () => {
     expect(updatedProduct.variations[1].wholesalePrice).toBe(22);
     expect(updatedProduct.variations[1].price).toBe(49);
     expect(updatedProduct.variations[1].stock).toBe(100);
+  });
+
+  it('aplica Preço Fixo em Massa em 38 famílias e 109 variações sobrescrevendo escalas proporcionais e mantendo rascunho', () => {
+    // 38 produtos com total exato de 109 variações (33 x 3 = 99, + 5 x 2 = 10 => 109)
+    const familyProducts = Array.from({ length: 38 }).map((_, idx) => {
+      const varCount = idx < 33 ? 3 : 2;
+      const vars = Array.from({ length: varCount }).map((__, vIdx) => ({
+        id: `fv-${idx}-${vIdx}`,
+        name: `${vIdx + 5} integrantes`,
+        wholesalePrice: Number((46.49 * (vIdx + 1)).toFixed(2)), // 46.49 até 139.47
+        price: 159.98,
+        stock: 9999,
+        pricingFormula: 'Proporcional'
+      }));
+      return {
+        id: `prod-familia-${idx + 1}`,
+        title: `Quebra-cabeça Família Modelo ${idx + 1}`,
+        status: 'rascunho',
+        wholesalePrice: 46.49,
+        suggestedRetailPrice: 159.98,
+        factoryStock: 29997,
+        variations: vars
+      };
+    });
+
+    const { updatedProducts, summary } = applyFixedPriceToProductsBatch(familyProducts, {
+      wholesalePrice: 46.49,
+      suggestedPrice: 95.99,
+      fixedStock: 100,
+      preserveStatus: true
+    });
+
+    expect(summary.productsProcessed).toBe(38);
+    expect(summary.productsUpdated).toBe(38);
+    expect(summary.totalVariationsUpdated).toBe(109);
+
+    for (const prod of updatedProducts) {
+      expect(prod.status).toBe('rascunho');
+      expect(prod.wholesalePrice).toBe(46.49);
+      expect(prod.suggestedRetailPrice).toBe(95.99);
+      expect(prod.factoryStock).toBe(100);
+      for (const v of prod.variations) {
+        expect(v.wholesalePrice).toBe(46.49);
+        expect(v.price).toBe(95.99);
+        expect(v.stock).toBe(100);
+      }
+    }
   });
 });

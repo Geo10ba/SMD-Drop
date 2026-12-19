@@ -40,7 +40,8 @@ import {
   Upload,
   FileEdit,
   Image as ImageIcon,
-  Ruler
+  Ruler,
+  Tag
 } from 'lucide-react';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { EditProductModal } from './EditProductModal';
@@ -74,6 +75,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
     moveSelectedToDraft,
     deleteSelectedDrafts,
     applyBulkSizeTableToProducts,
+    applyBulkFixedPriceToProducts,
     updateProduct,
     deleteProduct,
     openMagicImport,
@@ -243,6 +245,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
   const [selectedDraftIds, setSelectedDraftIds] = useState([]);
   const [isImportingLocal, setIsImportingLocal] = useState(false);
   const [isBulkSizeModalOpen, setIsBulkSizeModalOpen] = useState(false);
+  const [bulkPricingMode, setBulkPricingMode] = useState('size_table');
   const fileInputRef = useRef(null);
 
   // Helper: Auto Import from public/Planilha
@@ -965,7 +968,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
               </div>
 
               {/* Batch Action Buttons */}
-              <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
                 {selectedDraftIds.length > 0 && (
                   <>
                     <button
@@ -976,7 +979,21 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
                     </button>
 
                     <button
-                      onClick={() => setIsBulkSizeModalOpen(true)}
+                      onClick={() => {
+                        setBulkPricingMode('fixed_price');
+                        setIsBulkSizeModalOpen(true);
+                      }}
+                      className="bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-extrabold text-xs py-1.5 px-3 rounded-xl shadow-md flex items-center gap-1.5 transition-all"
+                      title="Definir atacado + sugerido + estoque fixos em TODAS as variações selecionadas mantendo em rascunho"
+                    >
+                      <Tag size={14} /> Preço Fixo em Massa ({selectedDraftIds.length})
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setBulkPricingMode('size_table');
+                        setIsBulkSizeModalOpen(true);
+                      }}
                       className="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-extrabold text-xs py-1.5 px-3 rounded-xl shadow-md flex items-center gap-1.5 transition-all"
                       title="Aplicar tabela de preços por tamanho detectado (30/40/50/60/70/80/100/120cm) e estoque fixo 100 mantendo em rascunho"
                     >
@@ -2486,13 +2503,18 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
         onClose={() => setIsBatchTitleOptimizerOpen(false)}
       />
 
-      {/* Bulk Size Pricing Table Modal (Nomes / Cor x cm) */}
+      {/* Bulk Size Table & Fixed Price Modal */}
       <BulkSizePricingModal
         isOpen={isBulkSizeModalOpen}
         onClose={() => setIsBulkSizeModalOpen(false)}
         selectedProducts={draftProducts.filter((p) => selectedDraftIds.includes(p.id))}
+        initialMode={bulkPricingMode}
         onApplyBatch={async (options) => {
-          await applyBulkSizeTableToProducts(selectedDraftIds, options);
+          if (options?.mode === 'fixed_price') {
+            await applyBulkFixedPriceToProducts(selectedDraftIds, options);
+          } else {
+            await applyBulkSizeTableToProducts(selectedDraftIds, options);
+          }
         }}
       />
     </div>

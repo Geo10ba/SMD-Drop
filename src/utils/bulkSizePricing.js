@@ -141,3 +141,70 @@ export function applySizeTableToProductsBatch(selectedProducts, options = {}) {
     }
   };
 }
+
+/**
+ * Aplica preço de atacado fixo, preço sugerido fixo e estoque fixo em TODAS as variações de um produto,
+ * sobrescrevendo escalas proporcionais ou preços antigos da Shopee e mantendo em rascunho.
+ */
+export function applyFixedPriceToProduct(
+  product,
+  { wholesalePrice, suggestedPrice, fixedStock = 100, preserveStatus = true } = {}
+) {
+  if (!product) {
+    return { updatedProduct: product, totalVariations: 0 };
+  }
+
+  const nextW = round2(wholesalePrice);
+  const nextS = round2(suggestedPrice);
+  const applyStock = fixedStock !== null && fixedStock !== undefined && fixedStock !== '';
+  const stockNum = applyStock ? Math.max(0, parseInt(fixedStock, 10) || 0) : null;
+
+  const vars = Array.isArray(product.variations) ? product.variations : [];
+  const nextVars = vars.map((v) => ({
+    ...v,
+    wholesalePrice: nextW,
+    price: nextS,
+    stock: applyStock ? stockNum : (Number(v.stock) || 0),
+    pricingFormula: 'Preço Fixo em Massa'
+  }));
+
+  const updatedProduct = {
+    ...product,
+    variations: nextVars,
+    wholesalePrice: nextW,
+    suggestedRetailPrice: nextS,
+    factoryStock: applyStock ? stockNum : (Number(product.factoryStock) || 0),
+    needsPriceReview: !(nextS > 0),
+    needsFactoryPricing: !(nextW > 0),
+    status: preserveStatus ? (product.status || 'rascunho') : product.status
+  };
+
+  return {
+    updatedProduct,
+    totalVariations: vars.length
+  };
+}
+
+/**
+ * Aplica preço fixo + estoque fixo em lote para todos os produtos e variações selecionadas.
+ */
+export function applyFixedPriceToProductsBatch(selectedProducts, options = {}) {
+  const list = Array.isArray(selectedProducts) ? selectedProducts : [];
+  const updatedProducts = [];
+  let totalVariationsUpdated = 0;
+
+  for (const prod of list) {
+    const res = applyFixedPriceToProduct(prod, options);
+    updatedProducts.push(res.updatedProduct);
+    totalVariationsUpdated += res.totalVariations;
+  }
+
+  return {
+    updatedProducts,
+    summary: {
+      productsProcessed: list.length,
+      productsUpdated: list.length,
+      totalVariationsUpdated
+    }
+  };
+}

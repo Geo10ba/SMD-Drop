@@ -1,13 +1,20 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Ruler, CheckCircle2, AlertCircle, Plus, Trash2, Sparkles, Loader2, ShieldCheck } from 'lucide-react';
+import { Ruler, Tag, Plus, Trash2, Sparkles, Loader2, ShieldCheck } from 'lucide-react';
 import {
   DEFAULT_NAME_SIZE_TABLE,
   extractSizeCmFromVariationName
 } from '../../utils/bulkSizePricing';
 import { parseDecimalInput, sanitizeDecimalTyping } from '../../utils/decimalInput';
 
-export const BulkSizePricingModal = ({ isOpen, onClose, selectedProducts = [], onApplyBatch }) => {
+export const BulkSizePricingModal = ({
+  isOpen,
+  onClose,
+  selectedProducts = [],
+  initialMode = 'size_table',
+  onApplyBatch
+}) => {
+  const [mode, setMode] = useState(initialMode); // 'size_table' | 'fixed_price'
   const [rows, setRows] = useState(() =>
     DEFAULT_NAME_SIZE_TABLE.map((item) => ({
       sizeCm: String(item.sizeCm),
@@ -15,9 +22,17 @@ export const BulkSizePricingModal = ({ isOpen, onClose, selectedProducts = [], o
       suggestedPrice: item.suggestedPrice.toFixed(2).replace('.', ',')
     }))
   );
+  const [fixedWholesaleInput, setFixedWholesaleInput] = useState('46,49');
+  const [fixedSuggestedInput, setFixedSuggestedInput] = useState('95,99');
   const [applyFixedStock, setApplyFixedStock] = useState(true);
   const [fixedStockValue, setFixedStockValue] = useState('100');
   const [isApplying, setIsApplying] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+    }
+  }, [isOpen, initialMode]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -85,13 +100,38 @@ export const BulkSizePricingModal = ({ isOpen, onClose, selectedProducts = [], o
     setRows((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const parsedFixedWholesale = parseDecimalInput(fixedWholesaleInput, 0);
+  const parsedFixedSuggested = parseDecimalInput(fixedSuggestedInput, 0);
+
   const handleApply = async () => {
-    if (parsedTable.length === 0 || selectedProducts.length === 0) return;
+    if (selectedProducts.length === 0) return;
+    const stockParam = applyFixedStock ? Math.max(0, parseInt(fixedStockValue, 10) || 0) : null;
+
+    if (mode === 'fixed_price') {
+      if (parsedFixedWholesale <= 0 || parsedFixedSuggested <= 0) return;
+      setIsApplying(true);
+      try {
+        await onApplyBatch({
+          mode: 'fixed_price',
+          wholesalePrice: parsedFixedWholesale,
+          suggestedPrice: parsedFixedSuggested,
+          fixedStock: stockParam,
+          preserveStatus: true
+        });
+        onClose();
+      } finally {
+        setIsApplying(false);
+      }
+      return;
+    }
+
+    if (parsedTable.length === 0) return;
     setIsApplying(true);
     try {
       await onApplyBatch({
+        mode: 'size_table',
         sizeTable: parsedTable,
-        fixedStock: applyFixedStock ? Math.max(0, parseInt(fixedStockValue, 10) || 0) : null,
+        fixedStock: stockParam,
         preserveStatus: true
       });
       onClose();
@@ -106,14 +146,18 @@ export const BulkSizePricingModal = ({ isOpen, onClose, selectedProducts = [], o
         <div className="flex items-start justify-between border-b border-[var(--border-color)] pb-3 mb-4 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center font-bold shrink-0">
-              <Ruler size={22} />
+              {mode === 'fixed_price' ? <Tag size={22} /> : <Ruler size={22} />}
             </div>
             <div>
               <span className="badge-gold uppercase tracking-wider text-[10px] mb-1 inline-block">
-                FERRAMENTA EM MASSA POR TAMANHO (NOMES / COR x CM)
+                {mode === 'fixed_price'
+                  ? 'PREÇO FIXO EM MASSA (TODAS AS VARIAÇÕES)'
+                  : 'FERRAMENTA EM MASSA POR TAMANHO (NOMES / COR x CM)'}
               </span>
               <h3 className="text-lg sm:text-xl font-bold text-[var(--text-main)] font-['Outfit']">
-                Aplicar Tabela de Fábrica em {selectedProducts.length} Produto(s)
+                {mode === 'fixed_price'
+                  ? `Definir Preço & Estoque Fixo em ${selectedProducts.length} Produto(s)`
+                  : `Aplicar Tabela de Fábrica em ${selectedProducts.length} Produto(s)`}
               </h3>
             </div>
           </div>
@@ -122,30 +166,97 @@ export const BulkSizePricingModal = ({ isOpen, onClose, selectedProducts = [], o
           </button>
         </div>
 
+        {/* Mode Switcher */}
+        <div className="flex gap-2 mb-4 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMode('fixed_price')}
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-extrabold border flex items-center justify-center gap-1.5 transition ${
+              mode === 'fixed_price'
+                ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
+                : 'bg-[var(--bg-surface-hover)] text-[var(--text-muted)] border-[var(--border-color)]'
+            }`}
+          >
+            <Tag size={14} /> Preço Fixo em Todas as Variações
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('size_table')}
+            className={`flex-1 py-2 px-3 rounded-xl text-xs font-extrabold border flex items-center justify-center gap-1.5 transition ${
+              mode === 'size_table'
+                ? 'bg-indigo-600 text-white border-indigo-400 shadow'
+                : 'bg-[var(--bg-surface-hover)] text-[var(--text-muted)] border-[var(--border-color)]'
+            }`}
+          >
+            <Ruler size={14} /> Tabela por Tamanho (cm)
+          </button>
+        </div>
+
         <div className="flex-1 overflow-y-auto pr-1 space-y-4 text-xs">
           {/* Preview Summary */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div className="bg-[var(--bg-surface-hover)] border border-[var(--border-color)] rounded-xl p-3">
-              <span className="text-[10px] font-bold uppercase text-[var(--text-muted)] block">Total de Variações Selecionadas</span>
+              <span className="text-[10px] font-bold uppercase text-[var(--text-muted)] block">Produtos Selecionados</span>
               <strong className="text-lg font-extrabold text-[var(--text-main)] font-mono">
-                {previewStats.totalVariations}
+                {selectedProducts.length}
               </strong>
             </div>
             <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3">
-              <span className="text-[10px] font-bold uppercase text-emerald-500 block">Compatíveis com a Tabela (cm)</span>
+              <span className="text-[10px] font-bold uppercase text-emerald-500 block">
+                {mode === 'fixed_price' ? 'Variações que serão atualizadas' : 'Compatíveis com a Tabela (cm)'}
+              </span>
               <strong className="text-lg font-extrabold text-emerald-500 font-mono">
-                {previewStats.matchedVariations} variações
+                {mode === 'fixed_price' ? previewStats.totalVariations : previewStats.matchedVariations} variações
               </strong>
             </div>
             <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3">
-              <span className="text-[10px] font-bold uppercase text-amber-500 block">Sem Tamanho da Tabela</span>
+              <span className="text-[10px] font-bold uppercase text-amber-500 block">
+                {mode === 'fixed_price' ? 'Total de Campos Gravados' : 'Sem Tamanho da Tabela'}
+              </span>
               <strong className="text-lg font-extrabold text-amber-500 font-mono">
-                {previewStats.unmatchedVariations} variações
+                {mode === 'fixed_price' ? previewStats.totalVariations * 3 : `${previewStats.unmatchedVariations} variações`}
               </strong>
             </div>
           </div>
 
-          {/* Editable Size Table */}
+          {mode === 'fixed_price' ? (
+            <div className="bg-[var(--bg-surface-hover)] border border-[var(--border-color)] rounded-xl p-4 space-y-3">
+              <span className="font-bold text-[11px] uppercase tracking-wider text-[var(--text-main)] block">
+                Valores Fixos Aplicados em TODAS as {previewStats.totalVariations} Variações (Substitui Escala/Shopee Antigo)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-amber-500 mb-1">
+                    Custo Atacado Fixo (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={fixedWholesaleInput}
+                    onChange={(e) => setFixedWholesaleInput(sanitizeDecimalTyping(e.target.value))}
+                    placeholder="46,49"
+                    className="input-field py-2 font-mono font-extrabold text-amber-500 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase text-emerald-500 mb-1">
+                    Sugerido Venda Fixo (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={fixedSuggestedInput}
+                    onChange={(e) => setFixedSuggestedInput(sanitizeDecimalTyping(e.target.value))}
+                    placeholder="95,99"
+                    className="input-field py-2 font-mono font-extrabold text-emerald-500 text-sm"
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                Cada uma das <strong>{previewStats.totalVariations}</strong> variações dos <strong>{selectedProducts.length}</strong> produtos selecionados receberá exatamente <strong>Atacado R$ {parsedFixedWholesale.toFixed(2).replace('.', ',')}</strong> e <strong>Sugerido R$ {parsedFixedSuggested.toFixed(2).replace('.', ',')}</strong>, eliminando escalas proporcionais antigas.
+              </p>
+            </div>
+          ) : (
           <div className="border border-[var(--border-color)] rounded-xl overflow-hidden">
             <div className="bg-[var(--bg-surface-hover)] px-3.5 py-2.5 border-b border-[var(--border-color)] flex items-center justify-between">
               <span className="font-bold text-[11px] uppercase tracking-wider text-[var(--text-main)]">
@@ -232,6 +343,7 @@ export const BulkSizePricingModal = ({ isOpen, onClose, selectedProducts = [], o
               </table>
             </div>
           </div>
+          )}
 
           {/* Fixed Stock in Batch + Draft Preservation */}
           <div className="bg-[var(--bg-surface-hover)] border border-[var(--border-color)] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -274,12 +386,21 @@ export const BulkSizePricingModal = ({ isOpen, onClose, selectedProducts = [], o
           <button
             type="button"
             onClick={handleApply}
-            disabled={isApplying || previewStats.totalVariations === 0}
+            disabled={
+              isApplying ||
+              selectedProducts.length === 0 ||
+              (mode === 'fixed_price' && (parsedFixedWholesale <= 0 || parsedFixedSuggested <= 0)) ||
+              (mode === 'size_table' && previewStats.totalVariations === 0)
+            }
             className="btn-gold text-xs font-extrabold py-2.5 px-5 flex items-center gap-1.5 shadow-lg disabled:opacity-50"
           >
             {isApplying ? (
               <>
                 <Loader2 size={15} className="animate-spin" /> Gravando no Supabase...
+              </>
+            ) : mode === 'fixed_price' ? (
+              <>
+                <Sparkles size={15} /> Aplicar Preço Fixo em {previewStats.totalVariations} Variações e Salvar
               </>
             ) : (
               <>

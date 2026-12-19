@@ -82,7 +82,10 @@ import {
 import { validateOrder } from '../validators/schemas';
 import { DEFAULT_TERMS_OF_SERVICE, DEFAULT_PRIVACY_POLICY } from '../data/legalDocuments';
 import { playNotificationSound } from '../utils/audioAlert';
-import { applySizeTableToProductsBatch } from '../utils/bulkSizePricing';
+import {
+  applySizeTableToProductsBatch,
+  applyFixedPriceToProductsBatch
+} from '../utils/bulkSizePricing';
 
 // Re-exportações modulares para manter compatibilidade integral
 export {
@@ -2672,10 +2675,7 @@ export const StoreProvider = ({ children }) => {
     }
   };
 
-  /**
-   * Aplica tabela de preços por tamanho (cm) + estoque fixo em massa mantendo rascunhos e gravando no Supabase.
-   */
-  const applyBulkSizeTableToProducts = async (productIds, options = {}) => {
+  const runBulkPricingUpdate = async (productIds, batchTransformFn, successLabel) => {
     if (!Array.isArray(productIds) || productIds.length === 0) {
       return { success: false, productsUpdated: 0, totalVariationsUpdated: 0 };
     }
@@ -2688,11 +2688,7 @@ export const StoreProvider = ({ children }) => {
       return { success: false, productsUpdated: 0, totalVariationsUpdated: 0 };
     }
 
-    const { updatedProducts, summary } = applySizeTableToProductsBatch(selectedProducts, {
-      ...options,
-      preserveStatus: options.preserveStatus !== false
-    });
-
+    const { updatedProducts, summary } = batchTransformFn(selectedProducts);
     const updatedMap = new Map(updatedProducts.map((p) => [p.id, p]));
     const nextCatalog = currentCatalog.map((p) => updatedMap.get(p.id) || p);
 
@@ -2702,18 +2698,46 @@ export const StoreProvider = ({ children }) => {
     const syncRes = await safeSyncProductsBatchToSupabase(updatedProducts);
     if (!syncRes?.success) {
       showNotification(
-        `⚠️ Tabela aplicada localmente (${summary.totalVariationsUpdated} variações), mas falhou ao gravar no Supabase: ${syncRes?.error || 'erro de rede/permissão'}.`,
+        `⚠️ ${successLabel} aplicada localmente (${summary.totalVariationsUpdated} variações), mas falhou ao gravar no Supabase: ${syncRes?.error || 'erro de rede/permissão'}.`,
         'error'
       );
       return { success: false, ...summary, error: syncRes?.error };
     }
 
     showNotification(
-      `📏 Tabela aplicada em ${summary.productsUpdated} produto(s) e ${summary.totalVariationsUpdated} variação(ões), mantidos em Rascunho e salvos no banco!`,
+      `✅ ${successLabel} aplicada em ${summary.productsUpdated} produto(s) e ${summary.totalVariationsUpdated} variação(ões), mantidos em Rascunho e salvos no banco!`,
       'success'
     );
     return { success: true, ...summary };
   };
+
+  /**
+   * Aplica tabela de preços por tamanho (cm) + estoque fixo em massa mantendo rascunhos e gravando no Supabase.
+   */
+  const applyBulkSizeTableToProducts = (productIds, options = {}) =>
+    runBulkPricingUpdate(
+      productIds,
+      (selected) =>
+        applySizeTableToProductsBatch(selected, {
+          ...options,
+          preserveStatus: options.preserveStatus !== false
+        }),
+      'Tabela por Tamanho'
+    );
+
+  /**
+   * Aplica preço de atacado fixo + sugerido fixo + estoque fixo em todas as variações selecionadas, mantendo rascunho.
+   */
+  const applyBulkFixedPriceToProducts = (productIds, options = {}) =>
+    runBulkPricingUpdate(
+      productIds,
+      (selected) =>
+        applyFixedPriceToProductsBatch(selected, {
+          ...options,
+          preserveStatus: options.preserveStatus !== false
+        }),
+      'Preço Fixo em Massa'
+    );
 
   // Items Per Page Setting (Configured by Factory Admin)
   const [itemsPerPage, setItemsPerPageState] = useState(() => {
@@ -2925,6 +2949,7 @@ export const StoreProvider = ({ children }) => {
         moveSelectedToDraft,
         deleteSelectedDrafts,
         applyBulkSizeTableToProducts,
+        applyBulkFixedPriceToProducts,
         pendingProducts,
         suggestProductByReseller,
         requestCustomQuote,
