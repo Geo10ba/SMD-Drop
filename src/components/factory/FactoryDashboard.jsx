@@ -74,6 +74,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
     updateProduct,
     deleteProduct,
     openMagicImport,
+    isInitialLoading,
     itemsPerPage,
     setItemsPerPage,
     itemsPerRow,
@@ -700,7 +701,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
             <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded shrink-0 ${
               activeTab === 'drafts' ? 'bg-slate-950/20 text-slate-950' : 'bg-amber-500/20 text-amber-400'
             }`}>
-              {draftProducts.length}
+              {isInitialLoading && products.length === 0 ? '...' : draftProducts.length}
             </span>
           </button>
 
@@ -1000,7 +1001,14 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
             </div>
 
             {/* Table of Draft Products */}
-            {filteredDrafts.length === 0 ? (
+            {isInitialLoading && products.length === 0 ? (
+              <div className="py-12 text-center space-y-3">
+                <RefreshCw size={28} className="mx-auto text-amber-500 animate-spin" />
+                <p className="text-xs font-bold text-[var(--text-muted)]">
+                  Carregando rascunhos da fábrica no Supabase...
+                </p>
+              </div>
+            ) : filteredDrafts.length === 0 ? (
               <div className="text-center py-12 space-y-3">
                 <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto text-2xl font-bold">
                   📥
@@ -1387,7 +1395,14 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
             </div>
           </div>
 
-          {filteredProducts.length === 0 ? (
+          {isInitialLoading && products.length === 0 ? (
+            <div className="py-12 text-center space-y-3">
+              <RefreshCw size={28} className="mx-auto text-emerald-500 animate-spin" />
+              <p className="text-xs font-bold text-[var(--text-muted)]">
+                Carregando produtos ativos do catálogo...
+              </p>
+            </div>
+          ) : filteredProducts.length === 0 ? (
             <div className="text-center py-12 space-y-3">
               <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center mx-auto text-2xl font-bold">
                 📦
@@ -1963,7 +1978,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
                     heroSettings: { ...settingsForm.heroSettings, bullet3Title: e.target.value }
                   })}
                   className="input-field text-xs font-bold"
-                  placeholder="Título ex: Margem de 300%"
+                  placeholder="Título ex: Margem de 40% a 150%"
                 />
                 <input
                   type="text"

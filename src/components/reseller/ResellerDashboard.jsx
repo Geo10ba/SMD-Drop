@@ -28,38 +28,51 @@ import {
 } from 'lucide-react';
 
 export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) => {
-  const { currentUser, orders, pendingProducts, products, updateProfile, addToCart } = useStore();
+  const { currentUser, orders, pendingProducts, products, updateProfile, addToCart, openMagicImport } = useStore();
 
   const [activeTab, setActiveTab] = useState('analytics'); // 'analytics', 'orders', 'profile', 'suggested'
   const [managingImagesProduct, setManagingImagesProduct] = useState(null);
   const [isTiersModalOpen, setIsTiersModalOpen] = useState(false);
 
+  // Profile Form State
+  const [profileForm, setProfileForm] = useState({
+    name: currentUser?.name || '',
+    cnpj: currentUser?.cnpj || '',
+    phone: currentUser?.phone || '',
+    pixKey: currentUser?.pixKey || currentUser?.email || ''
+  });
+
+  if (!currentUser) return null;
+
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const safePending = Array.isArray(pendingProducts) ? pendingProducts : [];
+  const safeProducts = Array.isArray(products) ? products : [];
+  const firstWordName = String(currentUser.name || '').toLowerCase().split(' ')[0];
+
   // Filter reseller specific orders and suggested products
-  const resellerOrders = orders.filter(
-    (o) => o.resellerEmail === currentUser.email || o.resellerName.toLowerCase().includes(currentUser.name.toLowerCase().split(' ')[0])
+  const resellerOrders = safeOrders.filter(
+    (o) =>
+      o.resellerEmail === currentUser.email ||
+      (firstWordName && String(o.resellerName || '').toLowerCase().includes(firstWordName))
   );
 
-  const mySuggestedProducts = pendingProducts.filter(
+  const mySuggestedProducts = safePending.filter(
     (p) => p.resellerEmail === currentUser.email || p.resellerName === currentUser.name
   );
 
   // Calculations
-  const totalCost = resellerOrders.reduce((acc, o) => acc + o.wholesaleTotal, 0);
+  const totalCost = resellerOrders.reduce((acc, o) => acc + (Number(o.wholesaleTotal) || 0), 0);
   const estimatedRevenue = resellerOrders.reduce((acc, o) => {
-    const resellerTotal = o.items.reduce((sum, item) => sum + ((item.customSellingPrice || item.suggestedRetailPrice) * item.quantity), 0);
+    const items = Array.isArray(o.items) ? o.items : [];
+    const resellerTotal = items.reduce(
+      (sum, item) => sum + ((Number(item.customSellingPrice ?? item.suggestedRetailPrice) || 0) * (Number(item.quantity) || 1)),
+      0
+    );
     return acc + resellerTotal;
   }, 0);
   const totalNetProfit = Math.max(0, estimatedRevenue - totalCost);
   const avgMargin = estimatedRevenue > 0 ? ((totalNetProfit / estimatedRevenue) * 100).toFixed(1) : "0.0";
   const tierProgression = calculateResellerTier(resellerOrders.length);
-
-  // Profile Form State
-  const [profileForm, setProfileForm] = useState({
-    name: currentUser.name || '',
-    cnpj: currentUser.cnpj || '',
-    phone: currentUser.phone || '',
-    pixKey: currentUser.pixKey || currentUser.email || ''
-  });
 
   const handleSaveProfile = (e) => {
     e.preventDefault();
@@ -87,8 +100,12 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
     const y = date.getFullYear();
     const found = monthlyData.find((item) => item.monthIndex === m && item.year === y);
     if (found) {
-      const wholesaleCost = o.wholesaleTotal || 0;
-      const retailRevenue = o.items.reduce((sum, item) => sum + ((item.customSellingPrice || item.suggestedRetailPrice || 0) * item.quantity), 0);
+      const wholesaleCost = Number(o.wholesaleTotal) || 0;
+      const items = Array.isArray(o.items) ? o.items : [];
+      const retailRevenue = items.reduce(
+        (sum, item) => sum + ((Number(item.customSellingPrice ?? item.suggestedRetailPrice) || 0) * (Number(item.quantity) || 1)),
+        0
+      );
       found.sales += retailRevenue;
       found.profit += Math.max(0, retailRevenue - wholesaleCost);
     }
@@ -346,7 +363,7 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
               </div>
 
               {(() => {
-                const total = myOrders.length;
+                const total = resellerOrders.length;
                 if (total === 0) {
                   return (
                     <div className="py-10 text-center space-y-2 text-xs text-[var(--text-muted)]">
@@ -359,8 +376,8 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
                   );
                 }
 
-                const mlCount = myOrders.filter((o) => (o.marketplace || '').toLowerCase().includes('mercado')).length;
-                const shopeeCount = myOrders.filter((o) => (o.marketplace || '').toLowerCase().includes('shopee')).length;
+                const mlCount = resellerOrders.filter((o) => (o.marketplace || '').toLowerCase().includes('mercado')).length;
+                const shopeeCount = resellerOrders.filter((o) => (o.marketplace || '').toLowerCase().includes('shopee')).length;
                 const directCount = Math.max(0, total - mlCount - shopeeCount);
                 const mlPct = Math.round((mlCount / total) * 100);
                 const shopeePct = Math.round((shopeeCount / total) * 100);
@@ -464,7 +481,7 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
                 </thead>
                 <tbody className="divide-y divide-[var(--border-color)] text-[var(--text-main)]">
                   {mySuggestedProducts.map((item) => {
-                    const linkedApprovedProd = products.find(p => p.id === item.approvedProductId || p.title === item.title);
+                    const linkedApprovedProd = safeProducts.find(p => p.id === item.approvedProductId || p.title === item.title);
 
                     return (
                       <tr key={item.id} className="hover:bg-[var(--bg-surface-hover)] transition-colors">
@@ -676,11 +693,11 @@ export const ResellerDashboard = ({ onOpenCart, onOpenOrders, onOpenTracking }) 
                       {o.customerData?.name || "Cliente Final"}
                     </td>
                     <td className="p-3 font-bold font-mono">
-                      R$ {o.wholesaleTotal.toFixed(2)}
+                      R$ {(Number(o.wholesaleTotal) || 0).toFixed(2)}
                     </td>
                     <td className="p-3 font-bold">
                       <span className="bg-amber-500/10 text-amber-600 dark:text-amber-400 px-2 py-0.5 rounded-full text-[10px] uppercase">
-                        {o.status.replace('_', ' ')}
+                        {String(o.status || 'pagamento_confirmado').replace(/_/g, ' ')}
                       </span>
                     </td>
                     <td className="p-3">

@@ -47,6 +47,28 @@ import {
 
 const StoreContext = createContext();
 
+/**
+ * Sanitiza promessas irreais do Hero (ex.: "Margem de 300%") para refletir a margem líquida real da vitrine.
+ */
+function sanitizeHeroSettings(hero) {
+  if (!hero || typeof hero !== 'object') return hero;
+  const fixStr = (val) => {
+    if (typeof val !== 'string') return val;
+    if (/300\s*%/i.test(val)) {
+      return val.replace(/margem\s*(?:de|até)?\s*300\s*%/gi, 'Margem de 40% a 150%').replace(/300\s*%/gi, '40% a 150%');
+    }
+    return val;
+  };
+  return {
+    ...hero,
+    badge: fixStr(hero.badge),
+    title: fixStr(hero.title),
+    subtitle: fixStr(hero.subtitle),
+    bullet3Title: fixStr(hero.bullet3Title),
+    bullet3Subtitle: fixStr(hero.bullet3Subtitle)
+  };
+}
+
 import { getInitialBookmarkletData } from '../utils/bookmarklet';
 import {
   resolveSmartNcm,
@@ -1416,7 +1438,7 @@ export const StoreProvider = ({ children }) => {
                 const fetchedHero = s.hero_settings
                   ? (typeof s.hero_settings === 'string' ? JSON.parse(s.hero_settings) : s.hero_settings)
                   : (socLinks.heroSettings || prev.heroSettings || {});
-                return { ...defaultHero, ...fetchedHero };
+                return sanitizeHeroSettings({ ...defaultHero, ...fetchedHero });
               })(),
               termsContent: s.legal_terms || prev.termsContent,
               privacyContent: s.legal_privacy || prev.privacyContent
@@ -2388,6 +2410,22 @@ export const StoreProvider = ({ children }) => {
         showNotification(`Não foi possível excluir no banco: ${error.message}`, 'error');
         return false;
       }
+
+      // Verifica se a exclusão realmente persistiu no Supabase (RLS silencioso retorna error=null com 0 linhas)
+      const { data: stillExists } = await client
+        .from('products')
+        .select('id')
+        .eq('id', productId)
+        .maybeSingle();
+
+      if (stillExists?.id) {
+        if (removedProduct) {
+          setProducts((prev) => (prev.some((p) => p.id === productId) ? prev : [removedProduct, ...prev]));
+        }
+        showNotification('Permissão de exclusão negada no banco. Faça login novamente como administrador.', 'error');
+        return false;
+      }
+
       showNotification('Produto removido definitivamente do catálogo.');
       return true;
     } catch (err) {
@@ -2564,6 +2602,22 @@ export const StoreProvider = ({ children }) => {
         showNotification(`Erro ao excluir rascunhos no banco: ${error.message}`, 'error');
         return false;
       }
+
+      const { data: remainingRows } = await client
+        .from('products')
+        .select('id')
+        .in('id', productIds);
+
+      if (Array.isArray(remainingRows) && remainingRows.length > 0) {
+        const remainingIds = new Set(remainingRows.map((r) => r.id));
+        const restored = removedItems.filter((item) => remainingIds.has(item.id));
+        if (restored.length > 0) {
+          setProducts((prev) => [...restored, ...prev]);
+        }
+        showNotification('Alguns itens não foram apagados por falta de permissão administrativa no banco.', 'error');
+        return false;
+      }
+
       showNotification(`🗑️ ${productIds.length} rascunho(s) removido(s) definitivamente.`);
       return true;
     } catch (err) {
@@ -2673,6 +2727,10 @@ export const StoreProvider = ({ children }) => {
             return {
               ...defaultSettings,
               ...parsed,
+              heroSettings: sanitizeHeroSettings({
+                ...defaultSettings.heroSettings,
+                ...(parsed.heroSettings || {})
+              }),
               termsContent: (parsed.termsContent && parsed.termsContent.trim().length > 50) ? parsed.termsContent : defaultSettings.termsContent,
               privacyContent: (parsed.privacyContent && parsed.privacyContent.trim().length > 50) ? parsed.privacyContent : defaultSettings.privacyContent
             };
@@ -2690,7 +2748,11 @@ export const StoreProvider = ({ children }) => {
 
   const updateCompanySettings = (newSettings, shouldRecalculatePricing = true) => {
     setCompanySettingsState((prev) => {
-      const updated = { ...prev, ...newSettings };
+      const updated = {
+        ...prev,
+        ...newSettings,
+        heroSettings: sanitizeHeroSettings(newSettings.heroSettings ?? prev.heroSettings)
+      };
       if (typeof window !== 'undefined') {
         localStorage.setItem('smd_company_settings', JSON.stringify(updated));
         broadcastSync('companySettings', updated);
@@ -2713,6 +2775,7 @@ export const StoreProvider = ({ children }) => {
           address: updated.address || '',
           my_sites: updated.mySites || [],
           social_links: payloadSocialLinks,
+          hero_settings: updated.heroSettings || {},
           legal_terms: updated.termsContent || '',
           legal_privacy: updated.privacyContent || '',
           items_per_row: itemsPerRow,

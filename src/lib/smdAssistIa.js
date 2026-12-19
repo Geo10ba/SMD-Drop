@@ -755,7 +755,7 @@ export async function suggestMaterialAndPitchForCustomSign({ brandText, widthCm,
 
   if (text.includes('bella') || text.includes('studio') || text.includes('clinica') || text.includes('clínica') || text.includes('estetica') || text.includes('estética') || text.includes('advoca') || text.includes('luxo') || text.includes('salon') || text.includes('barber') || text.includes('barbearia') || text.includes('spa')) {
     recommendedMaterial = 'Acrílico Premium (Luxo)';
-    reasoning = 'Proporciona visual nobre com efeito espelhado (dourado/prata). Permite posicionar como produto de alto padrão e cobrar margens de até 300%.';
+    reasoning = 'Proporciona visual nobre com efeito espelhado (dourado/prata). Permite posicionar como produto de alto padrão e cobrar margens de 40% a 150%.';
     targetAudience = 'Recepção, Interiores & Marcas Premium';
   } else if (text.includes('oficina') || text.includes('auto') || text.includes('loja') || text.includes('deposito') || text.includes('farmacia') || text.includes('mercado') || text.includes('padaria')) {
     recommendedMaterial = 'ACM (Alumínio Composto)';

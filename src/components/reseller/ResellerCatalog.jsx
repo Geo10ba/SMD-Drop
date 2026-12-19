@@ -491,7 +491,7 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister, onOpenHowItWorks }
                   : 'text-[var(--text-muted)]'
               }`}
             >
-              <Store size={14} /> Catálogo ({displayProducts.length})
+              <Store size={14} /> Catálogo ({isInitialLoading && displayProducts.length === 0 ? '...' : displayProducts.length})
             </button>
             {currentUser && (
               <button

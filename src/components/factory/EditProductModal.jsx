@@ -15,6 +15,12 @@ import { normalizeCategoryName } from '../../lib/categoryTranslations';
 import { convertMarketplaceImageToHdShopee } from '../../utils/imageUrlCleaner';
 import { cleanProductTitle } from '../../utils/productTitleOptimizer';
 import { ImageUploadDropzone } from '../common/ImageUploadDropzone';
+import {
+  parseDecimalInput,
+  sanitizeDecimalTyping,
+  validateProductPrices
+} from '../../utils/decimalInput';
+import { sanitizePhysicalProductDescription } from '../../utils/productDescriptionSanitizer';
 
 export const EditProductModal = ({ product, onClose }) => {
   const { updateProduct, deleteProduct, categories, addCategory, showNotification, companySettings, materials } = useStore();
@@ -78,13 +84,7 @@ export const EditProductModal = ({ product, onClose }) => {
   const [productWidthCm, setProductWidthCm] = useState(10);
 
   // Helper to safely parse decimal numbers with commas or dots
-  const parseNum = (val, fallback = 0) => {
-    if (val === undefined || val === null || val === '') return fallback;
-    if (typeof val === 'number') return isNaN(val) ? fallback : val;
-    const cleaned = String(val).replace(',', '.').trim();
-    const parsed = parseFloat(cleaned);
-    return isNaN(parsed) ? fallback : parsed;
-  };
+  const parseNum = (val, fallback = 0) => parseDecimalInput(val, fallback);
 
   useEffect(() => {
     document.body.style.overflow = 'hidden';
@@ -192,22 +192,37 @@ export const EditProductModal = ({ product, onClose }) => {
 
   if (!product) return null;
 
-  // Variation handlers
+  // Variation handlers: preserva vírgula/ponto durante digitação e normaliza apenas no blur/submit
   const handleUpdateVariation = (index, field, value) => {
     const next = [...variations];
-    const parsedVal = (field === 'price' || field === 'wholesalePrice') ? parseNum(value, 0) : value;
-    next[index] = { ...next[index], [field]: parsedVal };
-    
+    const nextFieldVal = (field === 'price' || field === 'wholesalePrice')
+      ? sanitizeDecimalTyping(value)
+      : value;
+    next[index] = { ...next[index], [field]: nextFieldVal };
+
     setVariations(next);
 
-    // Sincroniza preço base se a variação editada for a variação de referência base
+    if (field === 'stock') {
+      const totalStock = next.reduce((acc, v) => acc + (parseInt(parseNum(v.stock, 0), 10) || 0), 0);
+      setFactoryStock(totalStock);
+    }
+  };
+
+  const handleBlurVariationPrice = (index, field) => {
+    if (field !== 'price' && field !== 'wholesalePrice') return;
+    const next = [...variations];
+    const target = next[index];
+    if (!target) return;
+
+    const parsedVal = parseNum(target[field], 0);
+    next[index] = { ...target, [field]: parsedVal };
+    setVariations(next);
+
     if (index === selectedBaseVarIndex) {
       if (field === 'wholesalePrice') setWholesalePrice(parsedVal);
       if (field === 'price') setSuggestedRetailPrice(parsedVal);
     }
 
-    // Recalculate total stock and summary prices
-    const totalStock = next.reduce((acc, v) => acc + (parseInt(parseNum(v.stock, 0), 10) || 0), 0);
     const validPrices = next.map(v => parseNum(v.price, 0)).filter(p => p > 0);
     const validWholesales = next.map(v => parseNum(v.wholesalePrice, 0)).filter(w => w > 0);
 
@@ -217,7 +232,6 @@ export const EditProductModal = ({ product, onClose }) => {
     if (validWholesales.length > 0 && index !== selectedBaseVarIndex) {
       setWholesalePrice(Math.min(...validWholesales));
     }
-    setFactoryStock(totalStock);
   };
 
   const handleApplyBulkAdjustment = () => {
@@ -448,11 +462,26 @@ export const EditProductModal = ({ product, onClose }) => {
   const handleSubmit = (e) => {
     e.preventDefault();
 
+    const priceValidation = validateProductPrices({
+      wholesalePrice,
+      suggestedRetailPrice,
+      variations
+    });
+    if (!priceValidation.valid) {
+      showNotification(priceValidation.error || 'Verifique os valores monetários digitados.', 'error');
+      return;
+    }
+
     let finalRetailPrice = parseNum(suggestedRetailPrice, 0);
     let finalWholesalePrice = parseNum(wholesalePrice, 0);
     let finalStock = parseInt(parseNum(factoryStock, 0), 10);
 
-    let updatedVariations = [...variations];
+    let updatedVariations = variations.map((v) => ({
+      ...v,
+      wholesalePrice: parseNum(v.wholesalePrice, 0),
+      price: parseNum(v.price, 0),
+      stock: parseInt(parseNum(v.stock, 0), 10) || 0
+    }));
 
     if (updatedVariations.length === 1) {
       updatedVariations[0] = {
@@ -504,9 +533,9 @@ export const EditProductModal = ({ product, onClose }) => {
       wholesalePrice: finalWholesalePrice,
       suggestedRetailPrice: finalRetailPrice,
       factoryStock: finalStock,
-      pricePerM2: parseNum(pricePerM2, 530),
-      suggestedPricePerM2: parseNum(suggestedPricePerM2, 800),
-      description,
+      pricePerM2: parseNum(pricePerM2, 0),
+      suggestedPricePerM2: parseNum(suggestedPricePerM2, 0),
+      description: sanitizePhysicalProductDescription(description, title),
       variations: updatedVariations,
       weightKg: parseNum(weightKg, 0.5),
       dimensions: {
@@ -828,10 +857,16 @@ export const EditProductModal = ({ product, onClose }) => {
                             inputMode="decimal"
                             value={wholesalePrice}
                             onChange={(e) => {
-                              const val = e.target.value;
+                              const val = sanitizeDecimalTyping(e.target.value);
                               setWholesalePrice(val);
                               if (variations.length === 1) {
-                                const parsed = parseNum(val, 0);
+                                setVariations(prev => [{ ...prev[0], wholesalePrice: val }]);
+                              }
+                            }}
+                            onBlur={() => {
+                              const parsed = parseNum(wholesalePrice, 0);
+                              setWholesalePrice(parsed);
+                              if (variations.length === 1) {
                                 setVariations(prev => [{ ...prev[0], wholesalePrice: parsed }]);
                               }
                             }}
@@ -845,10 +880,16 @@ export const EditProductModal = ({ product, onClose }) => {
                             inputMode="decimal"
                             value={suggestedRetailPrice}
                             onChange={(e) => {
-                              const val = e.target.value;
+                              const val = sanitizeDecimalTyping(e.target.value);
                               setSuggestedRetailPrice(val);
                               if (variations.length === 1) {
-                                const parsed = parseNum(val, 0);
+                                setVariations(prev => [{ ...prev[0], price: val }]);
+                              }
+                            }}
+                            onBlur={() => {
+                              const parsed = parseNum(suggestedRetailPrice, 0);
+                              setSuggestedRetailPrice(parsed);
+                              if (variations.length === 1) {
                                 setVariations(prev => [{ ...prev[0], price: parsed }]);
                               }
                             }}
@@ -1214,10 +1255,18 @@ export const EditProductModal = ({ product, onClose }) => {
                         inputMode="decimal"
                         value={wholesalePrice}
                         onChange={(e) => {
-                          const val = e.target.value;
+                          const val = sanitizeDecimalTyping(e.target.value);
                           setWholesalePrice(val);
                           if (variations[selectedBaseVarIndex]) {
-                            const parsed = parseNum(val, 0);
+                            const next = [...variations];
+                            next[selectedBaseVarIndex] = { ...next[selectedBaseVarIndex], wholesalePrice: val };
+                            setVariations(next);
+                          }
+                        }}
+                        onBlur={() => {
+                          const parsed = parseNum(wholesalePrice, 0);
+                          setWholesalePrice(parsed);
+                          if (variations[selectedBaseVarIndex]) {
                             const next = [...variations];
                             next[selectedBaseVarIndex] = { ...next[selectedBaseVarIndex], wholesalePrice: parsed };
                             setVariations(next);
@@ -1442,8 +1491,9 @@ export const EditProductModal = ({ product, onClose }) => {
                             <input
                               type="text"
                               inputMode="decimal"
-                              value={v.wholesalePrice}
+                              value={v.wholesalePrice ?? ''}
                               onChange={(e) => handleUpdateVariation(idx, 'wholesalePrice', e.target.value)}
+                              onBlur={() => handleBlurVariationPrice(idx, 'wholesalePrice')}
                               className="input-field py-1 text-xs font-extrabold text-amber-500 font-mono"
                             />
                           </td>
@@ -1451,8 +1501,9 @@ export const EditProductModal = ({ product, onClose }) => {
                             <input
                               type="text"
                               inputMode="decimal"
-                              value={v.price}
+                              value={v.price ?? ''}
                               onChange={(e) => handleUpdateVariation(idx, 'price', e.target.value)}
+                              onBlur={() => handleBlurVariationPrice(idx, 'price')}
                               className="input-field py-1 text-xs font-extrabold text-emerald-500 font-mono"
                             />
                           </td>

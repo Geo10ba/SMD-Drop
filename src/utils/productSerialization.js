@@ -1,5 +1,6 @@
 import { getSupabaseClient } from '../lib/supabase';
 import { normalizeCategoryName } from '../lib/categoryTranslations';
+import { sanitizePhysicalProductDescription } from './productDescriptionSanitizer';
 
 /**
  * Utilitários de Resolução Fiscal e Serialização de Produtos para o Supabase
@@ -138,6 +139,8 @@ export function deserializeProductFromSupabase(p) {
     dimensions: meta.dimensions || p.dimensions
   });
 
+  const sanitizedDesc = sanitizePhysicalProductDescription(cleanDesc, p.title);
+
   return {
     id: String(p.id),
     title: p.title,
@@ -148,7 +151,7 @@ export function deserializeProductFromSupabase(p) {
     pricePerM2: Number(p.price_per_m2 ?? p.pricePerM2 ?? 0),
     suggestedPricePerM2: Number(p.suggested_price_per_m2 ?? p.suggestedPricePerM2 ?? 0),
     factoryStock: Number(p.factory_stock ?? p.factoryStock ?? 0),
-    description: cleanDesc,
+    description: sanitizedDesc,
     image: p.image_url || p.image || (imgs && imgs[0]) || '',
     images: imgs,
     video: videoUrl,
@@ -168,7 +171,7 @@ export function deserializeProductFromSupabase(p) {
     mediaKit: {
       photos: imgs,
       copyTitle: p.title,
-      copyDescription: cleanDesc
+      copyDescription: sanitizedDesc
     }
   };
 }
