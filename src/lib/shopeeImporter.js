@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { normalizeCategoryName } from './categoryTranslations';
+import { sanitizePhysicalProductDescription } from '../utils/productDescriptionSanitizer';
 
 /**
  * Clean Shopee category strings and translate automatically to Portuguese
@@ -74,28 +75,30 @@ export function parseShopeeFilesWithReport(files) {
       const headers = rows[headerIndex].map(h => String(h || '').trim());
       const techHeaders = techHeaderRow !== -1 ? rows[techHeaderRow].map(h => String(h || '').trim()) : headers;
 
-      // Strict column finder using technical header first, then exact human label match
-      const getCol = (techKw, humanKw) => {
+      // Coluna flexível aceitando cabeçalhos técnicos ou humanos (basic_info, sales_info, media_info, shipping_info, tax_info)
+      const getCol = (techKws, humanKws) => {
+        const techList = (Array.isArray(techKws) ? techKws : [techKws]).filter(Boolean).map((k) => k.toLowerCase());
+        const humanList = (Array.isArray(humanKws) ? humanKws : [humanKws]).filter(Boolean).map((k) => k.toLowerCase());
         return headers.findIndex((h, idx) => {
           const tL = (techHeaders[idx] || '').toLowerCase();
           const hL = (h || '').toLowerCase();
-          if (techKw && tL.includes(techKw.toLowerCase())) return true;
-          if (humanKw && hL === humanKw.toLowerCase()) return true;
+          if (techList.some((kw) => tL.includes(kw))) return true;
+          if (humanList.some((kw) => hL === kw)) return true;
           return false;
         });
       };
 
-      const idCol = getCol('et_title_product_id', 'id do produto');
-      const nameCol = getCol('et_title_product_name', 'nome do produto');
-      const descCol = getCol('et_title_product_description', 'descrição do produto');
-      const catCol = getCol('et_title_category', 'categoria');
-      const parentSkuCol = getCol('et_title_parent_sku', 'sku de referência');
-      const varIdCol = getCol('et_title_variation_id', 'variante identificador');
-      const varNameCol = getCol('et_title_variation_name', 'nome');
-      const varSkuCol = getCol('et_title_variation_sku', 'sku');
-      const priceCol = getCol('et_title_variation_price', 'preço');
-      const stockCol = getCol('et_title_variation_stock', 'estoque');
-      const gtinCol = getCol('ps_gtin_code', 'gtin (ean)');
+      const idCol = getCol(['et_title_product_id'], ['id do produto', 'product id']);
+      const nameCol = getCol(['et_title_product_name'], ['nome do produto', 'product name']);
+      const descCol = getCol(['et_title_product_description'], ['descrição do produto', 'descricao do produto']);
+      const catCol = getCol(['et_title_category'], ['categoria']);
+      const parentSkuCol = getCol(['et_title_parent_sku'], ['sku de referência', 'sku de referencia', 'sku principal']);
+      const varIdCol = getCol(['et_title_variation_id'], ['variante identificador', 'id da variação', 'id da variacao', 'código da variação']);
+      const varNameCol = getCol(['et_title_variation_name'], ['nome da variação', 'nome da variacao', 'nome', 'variação']);
+      const varSkuCol = getCol(['et_title_variation_sku'], ['sku', 'sku da variação', 'sku da variacao']);
+      const priceCol = getCol(['et_title_variation_price', 'et_title_product_price'], ['preço', 'preço (r$)', 'preco', 'preço de venda']);
+      const stockCol = getCol(['et_title_variation_stock', 'et_title_product_stock'], ['estoque', 'estoque atual']);
+      const gtinCol = getCol(['ps_gtin_code'], ['gtin (ean)', 'gtin', 'ean']);
       
       const ncmCol = getCol('ps_invoice_ncm', 'ncm');
       const cestCol = getCol('ps_invoice_cest', 'cest');
@@ -141,12 +144,16 @@ export function parseShopeeFilesWithReport(files) {
         const key = prodId || name.toLowerCase();
 
         if (!productsMap.has(key)) {
+          const rawId = 'prod-shopee-' + (prodId || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
           productsMap.set(key, {
-            id: 'prod-shopee-' + (prodId || Date.now() + '-' + Math.random().toString(36).substr(2, 5)),
+            id: rawId.slice(0, 64),
             shopeeId: prodId,
             title: name || 'Produto Shopee',
+            hasExplicitTitle: Boolean(name),
             description: '',
+            hasExplicitDescription: false,
             category: 'Quadros & Decoração',
+            hasExplicitCategory: false,
             parentSku: '',
             pricingType: 'fixed',
             wholesalePrice: 0,
@@ -177,9 +184,18 @@ export function parseShopeeFilesWithReport(files) {
 
         const product = productsMap.get(key);
 
-        if (name && (!product.title || product.title === 'Produto Shopee')) product.title = name;
-        if (descCol !== -1 && row[descCol]) product.description = String(row[descCol]).trim();
-        if (catCol !== -1 && row[catCol]) product.category = cleanCategory(String(row[catCol]).trim());
+        if (name && (!product.hasExplicitTitle || product.title === 'Produto Shopee')) {
+          product.title = name;
+          product.hasExplicitTitle = true;
+        }
+        if (descCol !== -1 && row[descCol]) {
+          product.description = String(row[descCol]).trim();
+          product.hasExplicitDescription = Boolean(product.description);
+        }
+        if (catCol !== -1 && row[catCol]) {
+          product.category = cleanCategory(String(row[catCol]).trim());
+          product.hasExplicitCategory = true;
+        }
         if (parentSkuCol !== -1 && row[parentSkuCol]) product.parentSku = String(row[parentSkuCol]).trim();
         
         if (ncmCol !== -1 && row[ncmCol]) {
@@ -215,13 +231,27 @@ export function parseShopeeFilesWithReport(files) {
         let vName = varNameCol !== -1 ? String(row[varNameCol] || '').trim() : '';
         const vSku = varSkuCol !== -1 ? String(row[varSkuCol] || '').trim() : '';
         const vPriceStr = priceCol !== -1 ? String(row[priceCol] || '').trim() : '';
-        const vPrice = parseFloat(vPriceStr.replace(',', '.'));
+        const cleanedPriceStr = vPriceStr.replace(/R\$/gi, '').replace(/\s+/g, '');
+        const vPrice = cleanedPriceStr.includes(',') && cleanedPriceStr.includes('.')
+          ? parseFloat(cleanedPriceStr.replace(/\./g, '').replace(',', '.'))
+          : parseFloat(cleanedPriceStr.replace(',', '.'));
         const vStock = stockCol !== -1 ? parseInt(String(row[stockCol] || '0'), 10) : 0;
         const vGtin = gtinCol !== -1 ? String(row[gtinCol] || '').trim() : '';
 
         // If variation name equals product name, ignore as variation name
-        if (vName && vName.toLowerCase() === name.toLowerCase()) {
+        if (vName && name && vName.toLowerCase() === name.toLowerCase()) {
           vName = '';
+        }
+
+        // Suporte a produto simples na planilha sales_info (tem preço na linha sem variation_id/variation_name)
+        if (!vId && !vName) {
+          if (!isNaN(vPrice) && vPrice > 0) {
+            product.suggestedRetailPrice = product.suggestedRetailPrice > 0
+              ? Math.min(product.suggestedRetailPrice, vPrice)
+              : vPrice;
+          }
+          if (vSku && !product.parentSku) product.parentSku = vSku;
+          if (vGtin && !product.ean) product.ean = vGtin;
         }
 
         if (vId || vName) {
@@ -313,7 +343,11 @@ export function parseShopeeFilesWithReport(files) {
     }
 
     if (!p.description) {
-      p.description = `Produto ${p.title} fabricado sob demanda com corte a laser de alta precisão.`;
+      p.description = p.hasExplicitTitle
+        ? `Produto ${p.title} fabricado sob demanda com corte a laser de alta precisão.`
+        : '';
+    } else {
+      p.description = sanitizePhysicalProductDescription(p.description, p.title);
     }
 
     if (p.suggestedRetailPrice <= 0) {

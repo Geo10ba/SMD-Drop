@@ -63,4 +63,47 @@ describe('shopeeImporter - Importador Shopee Auditável', () => {
     expect(report.missingImages).toHaveLength(1);
     expect(report.warnings.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('aceita planilha sales_info (informações de venda) com variação e SKU simples sem variation_id', () => {
+    const salesVarData = buildXlsxBuffer([
+      [
+        'et_title_product_id',
+        'et_title_variation_id',
+        'et_title_variation_name',
+        'et_title_variation_price',
+        'et_title_variation_stock',
+        'ps_gtin_code'
+      ],
+      ['3003', 'v31', 'Azul', '64.90', '20', '7890000000011']
+    ]);
+
+    const salesSimpleData = buildXlsxBuffer([
+      ['et_title_product_id', 'et_title_variation_price', 'et_title_variation_stock', 'et_title_parent_sku'],
+      ['4004', '79,90', '15', 'SKU-SIMPLE-4004']
+    ]);
+
+    const basicData = buildXlsxBuffer([
+      ['et_title_product_id', 'et_title_product_name', 'et_title_product_description'],
+      ['3003', 'Placa Decorativa Neon LED', 'Placa acrílico corte a laser'],
+      ['4004', 'Relógio MDF Geométrico 35cm', 'Relógio silencioso']
+    ]);
+
+    const { products } = parseShopeeFilesWithReport([
+      { name: 'mass_update_basic_info.xlsx', data: basicData },
+      { name: 'mass_update_sales_info.xlsx', data: salesVarData },
+      { name: 'mass_update_sales_info_simple.xlsx', data: salesSimpleData }
+    ]);
+
+    expect(products).toHaveLength(2);
+    const pVar = products.find((p) => p.shopeeId === '3003');
+    expect(pVar.title).toBe('Placa Decorativa Neon LED');
+    expect(pVar.suggestedRetailPrice).toBe(64.90);
+    expect(pVar.variations).toHaveLength(1);
+    expect(pVar.id.length).toBeLessThanOrEqual(64);
+
+    const pSimple = products.find((p) => p.shopeeId === '4004');
+    expect(pSimple.title).toBe('Relógio MDF Geométrico 35cm');
+    expect(pSimple.suggestedRetailPrice).toBe(79.90);
+    expect(pSimple.parentSku).toBe('SKU-SIMPLE-4004');
+  });
 });

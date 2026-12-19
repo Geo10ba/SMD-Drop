@@ -275,10 +275,10 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
 
       const parsedProds = parseShopeeFiles(fileObjs);
       if (parsedProds && parsedProds.length > 0) {
-        const count = importShopeeProducts(parsedProds);
+        await importShopeeProducts(parsedProds);
         setActiveTab('drafts');
       } else {
-        showNotification('Nenhum produto foi extraído das planilhas.', 'error');
+        showNotification('Nenhum produto válido foi extraído das planilhas.', 'error');
       }
     } catch (err) {
       console.error('Error importing local spreadsheets:', err);
@@ -303,7 +303,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
 
       const { products: parsedProds, report } = parseShopeeFilesWithReport(fileObjs);
       if (parsedProds && parsedProds.length > 0) {
-        importShopeeProducts(parsedProds);
+        await importShopeeProducts(parsedProds);
         if (report?.warnings?.length > 0) {
           showNotification(`⚠️ Relatório de importação: ${report.warnings.join(' | ')}`, 'gold');
         }
@@ -868,7 +868,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
                   Gerenciador de Rascunhos & Importação Shopee
                 </h3>
                 <p className="text-xs text-[var(--text-muted)] mt-1">
-                  Ao importar planilhas, os produtos entram no sistema como <strong>RASCUNHO</strong> (ocultos para revendedores), permitindo que você edite e ative apenas os que desejar.
+                  Aceita <strong>basic_info</strong>, <strong>sales_info</strong> (informações de venda/preços/variações), <strong>media_info</strong>, <strong>shipping_info</strong> e <strong>tax_info</strong> juntos ou em envios separados — mescla pelo Shopee ID e salva em Rascunho no banco.
                 </p>
               </div>
 

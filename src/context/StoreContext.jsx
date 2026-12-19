@@ -525,6 +525,10 @@ export const StoreProvider = ({ children }) => {
   });
 
   const pendingDeleteIdsRef = useRef(new Set());
+  const productsRef = useRef(products);
+  useEffect(() => {
+    productsRef.current = products;
+  }, [products]);
 
   const setProducts = (prods) => {
     setProductsState((prev) => {
@@ -2439,9 +2443,11 @@ export const StoreProvider = ({ children }) => {
     }
   };
 
-  // Shopee Spreadsheet Import & Draft Management Functions (idempotente por shopeeId / id)
-  const importShopeeProducts = (newProductsList) => {
-    if (!Array.isArray(newProductsList) || newProductsList.length === 0) return 0;
+  // Shopee Spreadsheet Import & Draft Management Functions (idempotente por shopeeId / id e síncrono com Supabase)
+  const importShopeeProducts = async (newProductsList) => {
+    if (!Array.isArray(newProductsList) || newProductsList.length === 0) {
+      return { total: 0, saved: 0, error: null };
+    }
 
     // Deduplica a própria lista importada por shopeeId ou id antes de mesclar no catálogo
     const dedupedMap = new Map();
@@ -2456,72 +2462,92 @@ export const StoreProvider = ({ children }) => {
     });
     const normalizedList = Array.from(dedupedMap.values());
 
-    const newCats = Array.from(new Set(normalizedList.map(p => p.category).filter(Boolean)));
-    setCategories(prev => {
-      const merged = Array.from(new Set([...prev, ...newCats]));
-      return merged;
+    const newCats = Array.from(new Set(normalizedList.map((p) => p.category).filter(Boolean)));
+    setCategories((prev) => Array.from(new Set([...prev, ...newCats])));
+
+    // Calcula lista mesclada e syncedItems sincronamente (React 18+ executa updaters de setState de forma assíncrona)
+    const currentCatalog = Array.isArray(productsRef.current) ? productsRef.current : products;
+    const byIdMap = new Map();
+    const byShopeeIdMap = new Map();
+    normalizedList.forEach((p) => {
+      if (p.id) byIdMap.set(p.id, p);
+      if (p.shopeeId) byShopeeIdMap.set(String(p.shopeeId), p);
     });
 
+    const matchedIncomingKeys = new Set();
     const syncedItems = [];
 
-    setProducts(prev => {
-      const byIdMap = new Map();
-      const byShopeeIdMap = new Map();
-      normalizedList.forEach((p) => {
-        if (p.id) byIdMap.set(p.id, p);
-        if (p.shopeeId) byShopeeIdMap.set(String(p.shopeeId), p);
-      });
+    const updatedPrev = currentCatalog.map((p) => {
+      const matched =
+        byIdMap.get(p.id) ||
+        (p.shopeeId ? byShopeeIdMap.get(String(p.shopeeId)) : null);
+      if (!matched) return p;
 
-      const matchedIncomingKeys = new Set();
+      if (matched.id) matchedIncomingKeys.add(`id:${matched.id}`);
+      if (matched.shopeeId) matchedIncomingKeys.add(`shopee:${matched.shopeeId}`);
 
-      const updatedPrev = prev.map(p => {
-        const matched =
-          byIdMap.get(p.id) ||
-          (p.shopeeId ? byShopeeIdMap.get(String(p.shopeeId)) : null);
-        if (matched) {
-          if (matched.id) matchedIncomingKeys.add(`id:${matched.id}`);
-          if (matched.shopeeId) matchedIncomingKeys.add(`shopee:${matched.shopeeId}`);
+      const incomingHasTitle = Boolean(matched.hasExplicitTitle ?? (matched.title && matched.title !== 'Produto Shopee'));
+      const incomingHasDesc = Boolean(matched.hasExplicitDescription ?? (matched.description && !matched.description.startsWith('Produto Produto Shopee')));
+      const incomingHasCat = Boolean(matched.hasExplicitCategory);
 
-          const mergedProduct = {
-            ...p,
-            shopeeId: p.shopeeId || matched.shopeeId,
-            suggestedRetailPrice: matched.suggestedRetailPrice > 0 ? matched.suggestedRetailPrice : p.suggestedRetailPrice,
-            wholesalePrice: Number(p.wholesalePrice) > 0 ? p.wholesalePrice : Number(matched.wholesalePrice || 0),
-            variations: matched.variations && matched.variations.length > 0 ? matched.variations : (p.variations || []),
-            ncm: matched.ncm || p.ncm,
-            cest: matched.cest || p.cest,
-            measureUnit: matched.measureUnit || p.measureUnit,
-            cfopSame: matched.cfopSame || p.cfopSame,
-            cfopDiff: matched.cfopDiff || p.cfopDiff,
-            csosn: matched.csosn || p.csosn,
-            origin: matched.origin || p.origin,
-            weightKg: matched.weightKg || p.weightKg,
-            dimensions: matched.dimensions || p.dimensions,
-            images: matched.images && matched.images.length > 0 ? matched.images : p.images,
-            image: p.image || matched.image || ''
-          };
-          syncedItems.push(mergedProduct);
-          return mergedProduct;
-        }
-        return p;
-      });
+      const mergedRetail = matched.suggestedRetailPrice > 0 ? matched.suggestedRetailPrice : p.suggestedRetailPrice;
+      const mergedImages = matched.images && matched.images.length > 0 ? matched.images : (p.images || []);
+      const mergedImage = p.image || matched.image || mergedImages[0] || '';
 
-      const trulyNewItems = normalizedList.filter((item) => {
-        const idHit = item.id && matchedIncomingKeys.has(`id:${item.id}`);
-        const shopeeHit = item.shopeeId && matchedIncomingKeys.has(`shopee:${item.shopeeId}`);
-        return !idHit && !shopeeHit;
-      });
-
-      syncedItems.push(...trulyNewItems);
-      return [...trulyNewItems, ...updatedPrev];
+      const mergedProduct = {
+        ...p,
+        shopeeId: p.shopeeId || matched.shopeeId,
+        title: incomingHasTitle ? matched.title : p.title,
+        description: incomingHasDesc ? matched.description : p.description,
+        category: incomingHasCat ? matched.category : p.category,
+        parentSku: matched.parentSku || p.parentSku,
+        ean: matched.ean || p.ean,
+        suggestedRetailPrice: mergedRetail,
+        wholesalePrice: Number(p.wholesalePrice) > 0 ? p.wholesalePrice : Number(matched.wholesalePrice || 0),
+        needsPriceReview: !(Number(mergedRetail) > 0),
+        needsMediaReview: !mergedImage,
+        variations: matched.variations && matched.variations.length > 0 ? matched.variations : (p.variations || []),
+        ncm: matched.ncm && matched.ncm !== '3926.90.90' ? matched.ncm : (p.ncm || matched.ncm),
+        cest: matched.cest || p.cest,
+        measureUnit: matched.measureUnit || p.measureUnit,
+        cfopSame: matched.cfopSame || p.cfopSame,
+        cfopDiff: matched.cfopDiff || p.cfopDiff,
+        csosn: matched.csosn || p.csosn,
+        origin: matched.origin || p.origin,
+        weightKg: matched.weightKg && matched.weightKg !== 0.5 ? matched.weightKg : (p.weightKg || matched.weightKg),
+        dimensions: matched.dimensions || p.dimensions,
+        images: mergedImages,
+        image: mergedImage
+      };
+      syncedItems.push(mergedProduct);
+      return mergedProduct;
     });
 
-    if (syncedItems.length > 0) {
-      safeSyncProductsBatchToSupabase(syncedItems);
+    const trulyNewItems = normalizedList.filter((item) => {
+      const idHit = item.id && matchedIncomingKeys.has(`id:${item.id}`);
+      const shopeeHit = item.shopeeId && matchedIncomingKeys.has(`shopee:${item.shopeeId}`);
+      return !idHit && !shopeeHit;
+    });
+
+    syncedItems.push(...trulyNewItems);
+    const nextCatalog = [...trulyNewItems, ...updatedPrev];
+    productsRef.current = nextCatalog;
+    setProducts(nextCatalog);
+
+    const syncResult = await safeSyncProductsBatchToSupabase(syncedItems);
+    if (!syncResult?.success) {
+      showNotification(
+        `⚠️ Planilha carregada localmente (${normalizedList.length}), mas falhou ao gravar no Supabase: ${syncResult?.error || 'verifique seu login de administrador'}.`,
+        'error'
+      );
+      return { total: normalizedList.length, saved: syncResult?.syncedCount || 0, error: syncResult?.error };
     }
 
-    showNotification(`🎉 Planilhas Shopee sincronizadas com sucesso (${normalizedList.length} produto(s))!`, 'success');
-    return normalizedList.length;
+    showNotification(
+      `🎉 ${normalizedList.length} produto(s) Shopee sincronizado(s) e salvos no banco (${syncResult.syncedCount} gravados)!`,
+      'success'
+    );
+    return { total: normalizedList.length, saved: syncResult.syncedCount, error: null };
   };
 
   const activateProduct = (productId) => {
