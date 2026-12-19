@@ -192,7 +192,7 @@ ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS items_per_page INT DEFAULT
 
 INSERT INTO users (id, name, email, phone, cnpj, role, status, tier)
 VALUES ('admin-geovan', 'Geovan Calado (Admin Fábrica)', 'geovancalado@gmail.com', '(11) 98765-4321', '45.109.892/0001-99', 'admin', 'aprovado', 'Administrador')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO materials (id, name, factory_cost_per_m2, wholesale_price_per_m2, suggested_price_per_m2, style, lead_time_days, description)
 VALUES 
