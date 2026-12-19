@@ -39,7 +39,8 @@ import {
   Play,
   Upload,
   FileEdit,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Ruler
 } from 'lucide-react';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { EditProductModal } from './EditProductModal';
@@ -47,6 +48,7 @@ import { ApproveRejectProductModal } from './ApproveRejectProductModal';
 import { FactoryCostsModal, FactoryCostsContent } from './FactoryCostsModal';
 import { MagicImportModal } from '../reseller/MagicImportModal';
 import { BatchTitleOptimizerModal } from './BatchTitleOptimizerModal';
+import { BulkSizePricingModal } from './BulkSizePricingModal';
 import { Wand2, Clock, CheckCircle, XCircle as XCircleIcon, Send } from 'lucide-react';
 import { parseShopeeFilesWithReport } from '../../lib/shopeeImporter';
 import { OrderDetailsModal } from './OrderDetailsModal';
@@ -71,6 +73,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
     moveProductToDraft,
     moveSelectedToDraft,
     deleteSelectedDrafts,
+    applyBulkSizeTableToProducts,
     updateProduct,
     deleteProduct,
     openMagicImport,
@@ -239,6 +242,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
   const [draftCategoryFilter, setDraftCategoryFilter] = useState('Todos');
   const [selectedDraftIds, setSelectedDraftIds] = useState([]);
   const [isImportingLocal, setIsImportingLocal] = useState(false);
+  const [isBulkSizeModalOpen, setIsBulkSizeModalOpen] = useState(false);
   const fileInputRef = useRef(null);
 
   // Helper: Auto Import from public/Planilha
@@ -969,6 +973,14 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
                       className="bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-white font-extrabold text-xs py-1.5 px-3 rounded-xl shadow-md flex items-center gap-1.5 transition-all"
                     >
                       <Play size={14} /> Ativar Selecionados ({selectedDraftIds.length})
+                    </button>
+
+                    <button
+                      onClick={() => setIsBulkSizeModalOpen(true)}
+                      className="bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-extrabold text-xs py-1.5 px-3 rounded-xl shadow-md flex items-center gap-1.5 transition-all"
+                      title="Aplicar tabela de preços por tamanho detectado (30/40/50/60/70/80/100/120cm) e estoque fixo 100 mantendo em rascunho"
+                    >
+                      <Ruler size={14} /> Tabela por Tamanho ({selectedDraftIds.length})
                     </button>
 
                     <button
@@ -2472,6 +2484,16 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
       <BatchTitleOptimizerModal
         isOpen={isBatchTitleOptimizerOpen}
         onClose={() => setIsBatchTitleOptimizerOpen(false)}
+      />
+
+      {/* Bulk Size Pricing Table Modal (Nomes / Cor x cm) */}
+      <BulkSizePricingModal
+        isOpen={isBulkSizeModalOpen}
+        onClose={() => setIsBulkSizeModalOpen(false)}
+        selectedProducts={draftProducts.filter((p) => selectedDraftIds.includes(p.id))}
+        onApplyBatch={async (options) => {
+          await applyBulkSizeTableToProducts(selectedDraftIds, options);
+        }}
       />
     </div>
   );
