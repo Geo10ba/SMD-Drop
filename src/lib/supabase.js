@@ -126,6 +126,41 @@ export const syncToSupabase = async (tableName, data) => {
   }
 };
 
+const DEFAULT_PUBLIC_SITE_URL = 'https://smd-drop.vercel.app';
+
+/**
+ * Resolve uma URL pública segura para redirecionamentos de Auth (recuperação de senha / cadastro),
+ * evitando URLs de preview/team protegidas por SSO da Vercel (ex: *-geovans-projects-*.vercel.app).
+ */
+export const getSafeAuthRedirectUrl = (originInput) => {
+  const configuredPublicUrl = (import.meta.env?.VITE_PUBLIC_SITE_URL || '').trim().replace(/\/+$/, '');
+  const fallbackPublic = configuredPublicUrl || DEFAULT_PUBLIC_SITE_URL;
+  const rawOrigin =
+    originInput !== undefined
+      ? String(originInput || '').trim()
+      : (typeof window !== 'undefined' ? window.location.origin : '');
+
+  if (!rawOrigin) return fallbackPublic;
+
+  try {
+    const parsed = new URL(rawOrigin);
+    const host = parsed.hostname.toLowerCase();
+
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+
+    // Domínios de preview/team na Vercel (*.vercel.app exceto o domínio público de produção) exigem SSO da Vercel
+    if (host.endsWith('.vercel.app') && host !== 'smd-drop.vercel.app') {
+      return fallbackPublic;
+    }
+
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return fallbackPublic;
+  }
+};
+
 /**
  * Cadastra novo usuário no Supabase Auth + Tabela users
  */
@@ -134,11 +169,13 @@ export const signUpWithSupabase = async ({ email, password, metadata = {} }) => 
   if (!client) return { success: false, error: 'Supabase não inicializado' };
 
   try {
+    const emailRedirectTo = getSafeAuthRedirectUrl();
     const { data, error } = await client.auth.signUp({
       email,
       password,
       options: {
-        data: metadata
+        data: metadata,
+        emailRedirectTo
       }
     });
 
@@ -251,7 +288,7 @@ export const sendPasswordResetEmail = async (email) => {
     return { success: false, error: 'Informe um e-mail válido.' };
   }
   try {
-    const redirectTo = typeof window !== 'undefined' ? window.location.origin : undefined;
+    const redirectTo = getSafeAuthRedirectUrl();
     const { error } = await client.auth.resetPasswordForEmail(cleanEmail, {
       redirectTo
     });

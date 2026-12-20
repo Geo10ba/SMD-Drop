@@ -8,6 +8,7 @@ import {
   isDigitalOnlyDescription,
   sanitizePhysicalProductDescription
 } from '../productDescriptionSanitizer';
+import { getSafeAuthRedirectUrl } from '../../lib/supabase';
 
 describe('decimalInput - Digitação e validação decimal de variações', () => {
   it('preserva vírgula e ponto durante a digitação sem transformar 25,49 em 2549', () => {
@@ -60,5 +61,18 @@ describe('productDescriptionSanitizer - Remoção de texto digital/download', ()
     const physical = 'Relógio de Parede em MDF 6mm cortado a laser com máquina silenciosa.';
     expect(isDigitalOnlyDescription(physical)).toBe(false);
     expect(sanitizePhysicalProductDescription(physical, 'Relógio')).toBe(physical);
+  });
+});
+
+describe('getSafeAuthRedirectUrl - Recuperação de senha sem redirecionar para SSO Vercel', () => {
+  it('substitui URLs de preview/team da Vercel pelo domínio público smd-drop.vercel.app', () => {
+    expect(getSafeAuthRedirectUrl('https://smd-drop-geovans-projects-8a8b38a5.vercel.app')).toBe(
+      'https://smd-drop.vercel.app'
+    );
+    expect(getSafeAuthRedirectUrl('https://smd-drop-git-main-geovan.vercel.app/alguma-rota')).toBe(
+      'https://smd-drop.vercel.app'
+    );
+    expect(getSafeAuthRedirectUrl('https://smd-drop.vercel.app')).toBe('https://smd-drop.vercel.app');
+    expect(getSafeAuthRedirectUrl('http://localhost:5173')).toBe('http://localhost:5173');
   });
 });
