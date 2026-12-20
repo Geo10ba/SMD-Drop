@@ -162,9 +162,31 @@ export function buildFactoryBriefingMetrics({ orders = [], materials = [], produ
 }
 
 /**
- * Gera um texto pronto e estruturado de Briefing Matinal para o Dono da Fábrica.
+ * Compila as contagens exatas de produtos publicados e em rascunho (idênticas ao FactoryDashboard).
  */
-export function generateFactoryBriefingText(metrics, ownerName = 'Geovan') {
+export function countFactoryCatalogStatuses(products = []) {
+  const safeProducts = Array.isArray(products) ? products : [];
+  const publishedCount = safeProducts.filter(
+    (p) => p.status === 'approved' || p.status === 'ativo' || (!p.status && p.inStock)
+  ).length;
+  const draftCount = safeProducts.filter(
+    (p) =>
+      p.pricingType !== 'custom_quote' &&
+      (p.status === 'rascunho' || p.status === 'draft' || p.status === 'pending_approval' || (!p.status && !p.inStock))
+  ).length;
+
+  return {
+    totalProductsCount: safeProducts.length,
+    publishedCount,
+    draftCount
+  };
+}
+
+/**
+ * Gera um texto pronto e estruturado de Briefing Matinal / Resumo do Dia para o Admin da Fábrica
+ * usando a data real do sistema e as contagens reais do banco.
+ */
+export function generateFactoryBriefingText(metrics, ownerName = 'Geovan', nowDate = new Date()) {
   const {
     activeCount,
     pendingCount,
@@ -173,29 +195,42 @@ export function generateFactoryBriefingText(metrics, ownerName = 'Geovan') {
     pipelineWholesaleTotal,
     stalledOrdersCount,
     lowStockMaterialsCount,
-    productsCount
+    productsCount,
+    publishedCount,
+    draftCount
   } = metrics;
 
-  const hour = new Date().getHours();
+  const currentDate = nowDate instanceof Date && !isNaN(nowDate.getTime()) ? nowDate : new Date();
+  const hour = currentDate.getHours();
   const greeting = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+  const formattedDate = currentDate.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric'
+  });
 
   let alertText = '';
   if (stalledOrdersCount > 0) {
-    alertText += `\n⚠️ ATENÇÃO: Identifiquei ${stalledOrdersCount} pedido(s) em esteira há mais de 48h sem despacho. Vale priorizar para manter a pontuação dos revendedores alta!`;
+    alertText += `\n⚠️ **ATENÇÃO:** Identifiquei ${stalledOrdersCount} pedido(s) em esteira há mais de 48h sem despacho. Vale priorizar para manter a pontuação dos revendedores alta!`;
   }
   if (lowStockMaterialsCount > 0) {
-    alertText += `\n📦 ALERTA DE INSUMOS: ${lowStockMaterialsCount} material(is) com estoque crítico no sistema.`;
+    alertText += `\n📦 **ALERTA DE INSUMOS:** ${lowStockMaterialsCount} material(is) com estoque crítico no sistema.`;
   }
 
+  const catalogLine =
+    typeof publishedCount === 'number' && typeof draftCount === 'number'
+      ? `• **Catálogo:** ${publishedCount} publicados | ${draftCount} em rascunho (${productsCount} no total).`
+      : `• **Catálogo Oficial:** ${productsCount} produtos cadastrados.`;
+
   return (
-    `☕ ${greeting}, ${ownerName}! Aqui está o seu Briefing Executivo da Fábrica SMD Drop:\n\n` +
-    `📊 SITUAÇÃO DA ESTEIRA:\n` +
-    `• Pedidos Ativos em Andamento: ${activeCount}\n` +
-    `• Aguardando Início/Aprovação: ${pendingCount}\n` +
-    `• Na Linha de Produção (Laser/Neon): ${productionCount}\n` +
-    `• Despachados/Em Trânsito: ${shippedCount}\n` +
-    `• Faturamento de Atacado em Esteira: R$ ${pipelineWholesaleTotal.toFixed(2)}\n` +
-    `• Catálogo Oficial: ${productsCount} produtos cadastrados.\n` +
+    `☕ ${greeting}, **${ownerName}**! Resumo Executivo da Fábrica SMD Drop (**${formattedDate}**):\n\n` +
+    `📊 **SITUAÇÃO DA ESTEIRA:**\n` +
+    `• **Pedidos Ativos em Andamento:** ${activeCount}\n` +
+    `• **Aguardando Início/Aprovação:** ${pendingCount}\n` +
+    `• **Na Linha de Produção (Laser/Neon):** ${productionCount}\n` +
+    `• **Despachados/Em Trânsito:** ${shippedCount}\n` +
+    `• **Faturamento de Atacado em Esteira:** R$ ${Number(pipelineWholesaleTotal || 0).toFixed(2)}\n` +
+    `${catalogLine}` +
     alertText + '\n\n' +
     `O que você deseja comandar agora?\n\n` +
     `[[ACTION:SEND_TELEGRAM_BRIEFING:Disparar Resumo no Telegram]]`

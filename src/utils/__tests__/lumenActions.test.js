@@ -3,7 +3,8 @@ import {
   parseLumenActions,
   calculateTargetProfitPrice,
   buildFactoryBriefingMetrics,
-  generateFactoryBriefingText
+  generateFactoryBriefingText,
+  countFactoryCatalogStatuses
 } from '../lumenActions';
 
 describe('lumenActions Parser', () => {
@@ -93,10 +94,27 @@ describe('buildFactoryBriefingMetrics & generateFactoryBriefingText', () => {
     expect(metrics.stalledOrdersCount).toBe(1); // Order 1 is pending and > 48h
     expect(metrics.lowStockMaterialsCount).toBe(1); // Acrílico Dourado <= 2m²
 
-    const briefing = generateFactoryBriefingText(metrics, 'Geovan');
+    const fixedDate = new Date(2026, 11, 19, 10, 30, 0);
+    const counts = countFactoryCatalogStatuses([
+      { id: 'p1', status: 'approved' },
+      { id: 'p2', status: 'rascunho' },
+      { id: 'p3', status: 'draft' },
+      { id: 'p4', status: 'pending_approval' },
+      { id: 'p5', status: 'draft', pricingType: 'custom_quote' }
+    ]);
+    expect(counts.publishedCount).toBe(1);
+    expect(counts.draftCount).toBe(3);
+
+    const briefing = generateFactoryBriefingText(
+      { ...metrics, publishedCount: counts.publishedCount, draftCount: counts.draftCount },
+      'Geovan',
+      fixedDate
+    );
     expect(briefing).toContain('Geovan');
+    expect(briefing).toContain('19 de dezembro de 2026');
+    expect(briefing).toContain('1 publicados | 3 em rascunho');
     expect(briefing).toContain('R$ 250.00');
-    expect(briefing).toContain('ATENÇÃO: Identifiquei 1 pedido(s) em esteira há mais de 48h');
-    expect(briefing).toContain('ALERTA DE INSUMOS: 1 material(is)');
+    expect(briefing).toContain('ATENÇÃO:');
+    expect(briefing).toContain('ALERTA DE INSUMOS:');
   });
 });

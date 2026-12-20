@@ -5,7 +5,12 @@ import {
   Mic, MicOff, Volume2, VolumeX, ShoppingCart, CheckCircle2, ArrowRight,
   SendHorizontal, Coffee, AlertTriangle, MessageSquare
 } from "lucide-react";
-import { parseLumenActions, buildFactoryBriefingMetrics, generateFactoryBriefingText } from "../../utils/lumenActions";
+import {
+  parseLumenActions,
+  buildFactoryBriefingMetrics,
+  generateFactoryBriefingText,
+  countFactoryCatalogStatuses
+} from "../../utils/lumenActions";
 import { LumenMascot } from "./SmdFlowMascot";
 import { SmdFlowCelebration } from "./SmdFlowCelebration";
 import { SmdFlowQuests } from "./SmdFlowQuests";
@@ -58,7 +63,7 @@ function loadMemory() {
  */
 function renderInlineMarkdown(line, keyPrefix) {
   const parts = [];
-  const rx = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  const rx = /(\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*|`[^`\n]+`)/g;
   let lastIndex = 0;
   let match;
   let idx = 0;
@@ -68,7 +73,9 @@ function renderInlineMarkdown(line, keyPrefix) {
       parts.push(line.slice(lastIndex, match.index));
     }
     const token = match[0];
-    if (token.startsWith("**") && token.endsWith("**")) {
+    if (token.startsWith("***") && token.endsWith("***")) {
+      parts.push(<strong key={`${keyPrefix}-bi-${idx}`} className="font-bold italic text-white">{token.slice(3, -3)}</strong>);
+    } else if (token.startsWith("**") && token.endsWith("**")) {
       parts.push(<strong key={`${keyPrefix}-b-${idx}`} className="font-bold text-white">{token.slice(2, -2)}</strong>);
     } else if (token.startsWith("*") && token.endsWith("*")) {
       parts.push(<em key={`${keyPrefix}-i-${idx}`} className="italic text-slate-200">{token.slice(1, -1)}</em>);
@@ -105,9 +112,10 @@ function renderFormattedChatText(text) {
             </p>
           );
         }
+        const normalizedLine = rawLine.replace(/^\s*[-*+]\s+/, "• ");
         return (
           <p key={`ln-${lineIdx}`} className="leading-relaxed break-words">
-            {renderInlineMarkdown(rawLine, `l-${lineIdx}`)}
+            {renderInlineMarkdown(normalizedLine, `l-${lineIdx}`)}
           </p>
         );
       })}
@@ -372,8 +380,13 @@ export function SmdAssistantChat() {
       setActivePersona('anuncio');
       handleSend(`Lumen, crie o anúncio completo para Shopee e Mercado Livre para o produto: "${prodName}". Inclua títulos SEO de 60 caracteres, ficha técnica e cálculo de preço.`);
     } else if (action.type === 'FACTORY_BRIEFING') {
-      const metrics = buildFactoryBriefingMetrics({ orders, materials, products });
-      const briefing = generateFactoryBriefingText(metrics, currentUser?.name || 'Geovan');
+      const counts = countFactoryCatalogStatuses(products);
+      const metrics = {
+        ...buildFactoryBriefingMetrics({ orders, materials, products }),
+        publishedCount: counts.publishedCount,
+        draftCount: counts.draftCount
+      };
+      const briefing = generateFactoryBriefingText(metrics, currentUser?.name || 'Geovan', new Date());
       setMessages((prev) => [...prev, { role: 'assistant', content: briefing, allowActions: true }]);
       playChime('action');
     } else if (action.type === 'SEND_TELEGRAM_BRIEFING') {
@@ -436,7 +449,11 @@ export function SmdAssistantChat() {
       : 'Carrinho de compras vazio.';
 
     const activeProds = (products || []).filter(p => p.status === 'approved' || p.status === 'ativo' || (!p.status && p.inStock));
-    const draftProds = (products || []).filter(p => p.status === 'rascunho' || p.status === 'draft' || (!p.status && !p.inStock));
+    const draftProds = (products || []).filter(
+      p => p.pricingType !== 'custom_quote' && (p.status === 'rascunho' || p.status === 'draft' || p.status === 'pending_approval' || (!p.status && !p.inStock))
+    );
+    const todayFormatted = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+    const nowTimeFormatted = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
     const prodList = activeProds.length > 0
       ? activeProds.map((p) => `- ${p.title} (Categoria: ${p.category || 'Geral'}, Seu preço: R$ ${parseFloat(p.wholesalePrice || p.pricePerM2 || 0).toFixed(2)}, Preço sugerido: R$ ${parseFloat(p.suggestedRetailPrice || 0).toFixed(2)})`).join('\n')
@@ -477,6 +494,7 @@ export function SmdAssistantChat() {
     const catalogHeaderCount = isFactoryAdminView ? `${activeProds.length} ativos, ${draftProds.length} rascunhos` : `${activeProds.length} ativos`;
 
     return `📍 LOCALIZAÇÃO E CONTEXTO EM TEMPO REAL NA TELA DO USUÁRIO:\n` +
+           `- Data e Hora Atual do Sistema: ${todayFormatted} (${nowTimeFormatted})\n` +
            `- Modo da Aplicação: ${modeText}\n` +
            `- Rota/URL: ${currentPath}\n` +
            `- Carrinho de Compras: ${cartSummary}\n` +
@@ -656,6 +674,35 @@ export function SmdAssistantChat() {
     const isFactoryAdminView = viewMode === "factory" && isAdmin;
 
     try {
+      // No Painel Fábrica (admin), perguntas de resumo/briefing/gargalos/rascunhos usam dados exatos locais (data real + contagens do painel)
+      if (
+        isFactoryAdminView &&
+        /(briefing|resumo|hoje|do dia|matinal|gargalo|esteira|insumo|status de estoque|expedi[cç][aã]o|rascunho|parados|auditoria|como est[aá] a f[aá]brica|vis[aã]o geral)/i.test(text) &&
+        !/(quanto ganho|legenda|copy|titulo seo|simular lucro|nome \d+cm|relogio|relógio|mandala)/i.test(text)
+      ) {
+        const counts = countFactoryCatalogStatuses(products);
+        const metrics = {
+          ...buildFactoryBriefingMetrics({ orders, materials, products }),
+          publishedCount: counts.publishedCount,
+          draftCount: counts.draftCount
+        };
+        const briefing = generateFactoryBriefingText(metrics, currentUser?.name || 'Geovan', new Date());
+        const nextMessages = [
+          ...messages,
+          userMessage,
+          {
+            role: "assistant",
+            content: briefing,
+            allowActions: true
+          }
+        ];
+        setMessages(nextMessages);
+        saveMemory(nextMessages, currentUser?.name || "Admin Fábrica");
+        setEmotion("happy");
+        setTimeout(() => setEmotion("normal"), 3000);
+        return;
+      }
+
       // No Portal do Revendedor (ou pessoas gerais/lucro), sempre prioriza /api/lumen e motor determinístico
       if (!isFactoryAdminView || activePersona === "geral" || activePersona === "lucro") {
         try {
@@ -747,27 +794,6 @@ export function SmdAssistantChat() {
           setTimeout(() => setEmotion("normal"), 3000);
           return;
         }
-      }
-
-      if (isFactoryAdminView && /(briefing|resumo matinal|resumo da fabrica|resumo da fábrica|gargalo|esteira|insumo|status de estoque|expedi[cç][aã]o|rascunho|parados)/i.test(text)) {
-        const metrics = buildFactoryBriefingMetrics({ orders, materials, products });
-        const draftCount = (products || []).filter((p) => p.status === 'rascunho' || p.status === 'draft').length;
-        const publishedCount = (products || []).filter((p) => p.status === 'approved' || p.status === 'ativo').length;
-        const briefing = `${generateFactoryBriefingText(metrics, currentUser?.name || 'Geovan').replace(/\n*\[\[ACTION:[^\]]+\]\]/g, '').trim()}\n• Publicados: ${publishedCount} | Rascunhos: ${draftCount}`;
-        const nextMessages = [
-          ...messages,
-          userMessage,
-          {
-            role: "assistant",
-            content: `${briefing}\n[[ACTION:SEND_TELEGRAM_BRIEFING:Disparar Resumo no Telegram]]`,
-            allowActions: true
-          }
-        ];
-        setMessages(nextMessages);
-        saveMemory(nextMessages, currentUser?.name || "Admin Fábrica");
-        setEmotion("happy");
-        setTimeout(() => setEmotion("normal"), 3000);
-        return;
       }
 
       const toolMap = {

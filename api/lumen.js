@@ -231,7 +231,7 @@ export default async function handler(req, res) {
         fetchSupabaseJson(
           supabaseUrl,
           serviceRoleKey || adminAuth.token,
-          'products?select=id,title,wholesale_price,suggested_retail_price,status,description&limit=200'
+          'products?select=id,title,wholesale_price,suggested_retail_price,status,pricing_type,description&limit=1000'
         ),
         fetchSupabaseJson(
           supabaseUrl,
