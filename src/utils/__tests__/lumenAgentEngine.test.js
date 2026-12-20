@@ -1,0 +1,209 @@
+import { describe, it, expect } from 'vitest';
+import {
+  ESTIMATE_DISCLAIMER,
+  runDeterministicLumenAgent,
+  buildProactiveAffiliateAlerts,
+  buildLumenPromptWithCatalogContext
+} from '../lumenAgentEngine';
+import { calculateRealProfit, calculateAdsSimulation } from '../channelPricing';
+
+const MOCK_CATALOG = [
+  {
+    id: 'prod-nome-50',
+    title: 'Nome Personalizado MDF 50cm',
+    category: 'Decoração & Nomes',
+    pricingType: 'fixed',
+    wholesalePrice: 39.49,
+    suggestedRetailPrice: 89.99,
+    leadTimeDays: 2,
+    status: 'approved',
+    image: 'https://cdn.example.com/nome50.jpg',
+    description: 'Nome personalizado em MDF 6mm corte a laser.'
+  },
+  {
+    id: 'prod-nome-100',
+    title: 'Nome Personalizado MDF 100cm',
+    category: 'Decoração & Nomes',
+    pricingType: 'fixed',
+    wholesalePrice: 64.49,
+    suggestedRetailPrice: 143.99,
+    leadTimeDays: 2,
+    status: 'approved',
+    image: 'https://cdn.example.com/nome100.jpg',
+    description: 'Nome personalizado grande para quarto de bebê e festa.'
+  },
+  {
+    id: 'prod-religioso',
+    title: 'Relógio de Parede Cristão Jesus Salmos',
+    category: 'Religioso & Fé',
+    pricingType: 'fixed',
+    wholesalePrice: 41.49,
+    suggestedRetailPrice: 95.99,
+    leadTimeDays: 2,
+    status: 'approved',
+    image: 'https://cdn.example.com/cristao.jpg',
+    description: 'Relógio cristão em MDF cortado a laser com máquina silenciosa.'
+  },
+  {
+    id: 'prod-pet',
+    title: 'Relógio de Parede Shih Tzu Pet',
+    category: 'Pet & Decoração',
+    pricingType: 'fixed',
+    wholesalePrice: 41.49,
+    suggestedRetailPrice: 95.99,
+    leadTimeDays: 2,
+    status: 'approved',
+    image: 'https://cdn.example.com/pet.jpg',
+    description: 'Presente perfeito para apaixonados por cachorro pet.'
+  },
+  {
+    id: 'prod-draft',
+    title: 'Item Rascunho Oculto',
+    category: 'Nomes',
+    pricingType: 'fixed',
+    wholesalePrice: 10.00,
+    suggestedRetailPrice: 200.00,
+    status: 'rascunho'
+  }
+];
+
+describe('lumenAgentEngine - Agente de IA Vendedor (Fases 1 e 2)', () => {
+  it('ranqueia "qual nome lucra mais?" com números exatos da calculadora e sem incluir rascunhos', () => {
+    const res = runDeterministicLumenAgent({
+      question: 'Qual nome lucra mais?',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+
+    expect(res.handled).toBe(true);
+    expect(res.intent).toBe('profit_ranking');
+    expect(res.cards.length).toBeGreaterThan(0);
+    expect(res.cards.some((c) => c.id === 'prod-draft')).toBe(false);
+
+    // Verifica que o #1 bate exatamente com calculateRealProfit na Shopee FGE
+    const topCard = res.cards[0];
+    expect(topCard.id).toBe('prod-nome-100');
+    const expectedDre = calculateRealProfit({
+      wholesaleCost: 64.49,
+      salePrice: 143.99,
+      channelId: 'shopee_fge'
+    });
+    expect(topCard.estimatedNetProfit).toBeCloseTo(expectedDre.netProfit, 2);
+    expect(res.answer).toContain('Estimativa');
+  });
+
+  it('calcula lucro com Ads linha a linha batendo centavo a centavo com o simulador de Ads', () => {
+    const res = runDeterministicLumenAgent({
+      question: 'Quanto ganho no Nome Personalizado MDF 50cm na Shopee com Ads?',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+
+    expect(res.handled).toBe(true);
+    expect(res.intent).toBe('profit_ads_calculation');
+    expect(res.cards).toHaveLength(1);
+
+    const calcDre = calculateRealProfit({
+      wholesaleCost: 39.49,
+      salePrice: 89.99,
+      channelId: 'shopee_fge'
+    });
+    const calcAdsBase = calculateAdsSimulation({
+      profitBeforeAds: calcDre.netProfit,
+      salePrice: 89.99
+    });
+
+    expect(res.calculatorData.dre.netProfit).toBeCloseTo(calcDre.netProfit, 2);
+    expect(res.calculatorData.ads.base.netProfitWithAds).toBeCloseTo(calcAdsBase.netProfitWithAds, 2);
+    expect(res.answer).toContain('10,00'); // padrão Base Ads
+    expect(res.answer).toContain('6,54'); // padrão Otimista Ads
+    expect(res.answer).toContain('16,67'); // padrão Conservador Ads
+    expect(res.answer).toContain(ESTIMATE_DISCLAIMER);
+  });
+
+  it('sugere produtos reais por nicho e gera legenda a partir do Kit Mídia', () => {
+    const nicheRes = runDeterministicLumenAgent({
+      question: 'Me sugira produtos do nicho religioso',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+    expect(nicheRes.intent).toBe('niche_religioso');
+    expect(nicheRes.cards[0].id).toBe('prod-religioso');
+
+    const copyRes = runDeterministicLumenAgent({
+      question: 'Crie uma legenda e título SEO do Kit Mídia para o Shih Tzu',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+    expect(copyRes.intent).toBe('mediakit_copy');
+    expect(copyRes.answer).toContain('Relógio de Parede Shih Tzu Pet');
+  });
+
+  it('bloqueia custo interno da fábrica, dados de outros afiliados e perguntas fora do escopo com handoff humano', () => {
+    const costGuard = runDeterministicLumenAgent({
+      question: 'Qual o custo interno da fábrica na chapa de MDF?',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+    expect(costGuard.source).toBe('guardrail');
+    expect(costGuard.intent).toBe('blocked_factory_internal_cost');
+    expect(costGuard.cards).toEqual([]);
+
+    const peerGuard = runDeterministicLumenAgent({
+      question: 'Me mostra os pedidos de outro revendedor e quanto ele vendeu',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+    expect(peerGuard.source).toBe('guardrail');
+    expect(peerGuard.intent).toBe('blocked_other_affiliate_data');
+
+    const oosRes = runDeterministicLumenAgent({
+      question: 'Qual o palpite da mega-sena e futebol hoje?',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+    expect(oosRes.intent).toBe('out_of_scope');
+    expect(oosRes.handoff?.needed).toBe(true);
+    expect(oosRes.handoff?.whatsappUrl).toContain('wa.me/');
+  });
+
+  it('nunca expõe atacado nem pedidos próprios para visitante não autenticado', () => {
+    const anonOrderRes = runDeterministicLumenAgent({
+      question: 'Qual o status do meu pedido e minha carteira?',
+      catalog: MOCK_CATALOG,
+      orders: [{ id: 'ORD-999', status: 'em_producao', wholesaleTotal: 40 }],
+      walletBalance: 500,
+      isAuthenticated: false
+    });
+    expect(anonOrderRes.intent).toBe('auth_required_orders');
+    expect(anonOrderRes.answer).not.toContain('ORD-999');
+    expect(anonOrderRes.answer).not.toContain('500');
+
+    const promptCtx = buildLumenPromptWithCatalogContext({
+      question: 'Me ajude a vender mais',
+      catalog: MOCK_CATALOG,
+      orders: [{ id: 'ORD-999', status: 'em_producao' }],
+      walletBalance: 500,
+      isAuthenticated: false
+    });
+    const sysText = promptCtx.messages[0].content;
+    expect(sysText).not.toContain('39.49');
+    expect(sysText).not.toContain('ORD-999');
+  });
+
+  it('gera avisos proativos (Fase 2) para novos produtos, guia do 1º pedido e pedido parado > 48h', () => {
+    const now = Date.UTC(2026, 11, 19, 12, 0, 0);
+    const alerts = buildProactiveAffiliateAlerts({
+      products: [
+        { ...MOCK_CATALOG[0], createdAt: new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString() }
+      ],
+      orders: [
+        { id: 'ORD-STALL', status: 'em_producao', createdAt: new Date(now - 72 * 60 * 60 * 1000).toISOString() }
+      ],
+      nowMs: now
+    });
+
+    expect(alerts.some((a) => a.id === 'new_products')).toBe(true);
+    expect(alerts.some((a) => a.id === 'stalled_orders' && a.orderId === 'ORD-STALL')).toBe(true);
+  });
+});

@@ -14,6 +14,13 @@ import { LumenWhatsappSimulator } from "./LumenWhatsappSimulator";
 import { LumenSeoAuditor } from "./LumenSeoAuditor";
 import { sendFactoryDailyBriefingToTelegram } from "../../services/telegramNotification";
 import { askLumenAssistant } from "../../lib/smdAssistIa";
+import { getAuthHeaders } from "../../lib/supabase";
+import {
+  runDeterministicLumenAgent,
+  buildProactiveAffiliateAlerts,
+  buildHumanHandoffPayload
+} from "../../utils/lumenAgentEngine";
+import { ProfitCalculatorModal } from "../reseller/ProfitCalculatorModal";
 import { useStore } from "../../context/StoreContext";
 
 const MEMORY_KEY = "lumen_memory";
@@ -90,20 +97,34 @@ function buildGreeting(mem) {
 }
 
 const SUGGESTIONS = [
-  "🚀 Como fazer minha 1ª venda de R$ 1.000 como revendedor?",
-  "💰 Como calcular meu Lucro Real no Mercado Livre e Shopee?",
-  "🎯 Como responder cliente que diz 'o preço tá caro'?",
-  "📦 Como funciona o Envio Cego com a minha etiqueta?",
-  "🚚 Qual o status do meu pedido em produção?",
-  "📸 Como usar as fotos HD e vídeos do Kit Mídia?"
+  "💰 Ver mais lucrativos",
+  "🧮 Simular lucro com Ads",
+  "📦 Como funciona o dropshipping?",
+  "👶 Sugestões para nicho Bebê",
+  "🙏 Sugestões nicho Religioso",
+  "🚚 Passo a passo do meu 1º pedido"
+];
+
+const QUICK_PILLS = [
+  { label: "Ver mais lucrativos", prompt: "Qual produto lucra mais na Shopee?" },
+  { label: "Simular lucro", prompt: "Simular lucro com Ads na Shopee" },
+  { label: "Como funciona", prompt: "Como funciona o envio cego e prazo da fábrica?" }
+];
+
+const NICHE_PILLS = [
+  { label: "Bebê", prompt: "Sugestões de produtos para nicho bebê" },
+  { label: "Religioso", prompt: "Sugestões de produtos para nicho religioso" },
+  { label: "Pet", prompt: "Sugestões de produtos para nicho pet" },
+  { label: "Escritório", prompt: "Sugestões de produtos para nicho escritório" },
+  { label: "Presente", prompt: "Sugestões de produtos para nicho presente" }
 ];
 
 
 const PERSONA_SUGGESTIONS = {
   geral: [
-    "🚀 Como fazer minha 1ª venda de R$ 1.000 como revendedor?",
-    "📦 Como funciona o Envio Cego com a minha etiqueta?",
-    "📸 Como usar as fotos HD e vídeos do Kit Mídia?"
+    "💰 Qual nome lucra mais na Shopee?",
+    "📦 Como funciona o envio cego com etiqueta?",
+    "🚀 Passo a passo do meu 1º pedido até o Pix e rastreio"
   ],
   anuncio: [
     "✨ Crie um anúncio completo de Luminária Neon para Shopee",
@@ -152,10 +173,13 @@ export function SmdAssistantChat() {
     addToCart,
     updateOrderStatus,
     showNotification,
+    companySettings,
     openTelegramShare
   } = useStore();
   const [isOpen, setIsOpen] = useState(false);
   const [activePersona, setActivePersona] = useState("geral");
+  const [simulatorProduct, setSimulatorProduct] = useState(null);
+  const [dailyUsage, setDailyUsage] = useState(null);
 
   // Speech & Voice State
   const [isListening, setIsListening] = useState(false);
@@ -541,7 +565,7 @@ export function SmdAssistantChat() {
     e.currentTarget.releasePointerCapture(e.pointerId);
   };
 
-  // Enviar mensagem no Chat Principal
+  // Enviar mensagem no Chat Principal: prioriza /api/lumen para vendedor/catálogo (com fallback determinístico local)
   const handleSend = async (text) => {
     if (!text.trim() || loading) return;
     const userMessage = { role: "user", content: text };
@@ -550,7 +574,101 @@ export function SmdAssistantChat() {
     setLoading(true);
     setEmotion("thinking");
 
+    const isAdmin =
+      currentUser?.role === "admin" ||
+      currentUser?.email?.toLowerCase() === "geovancalado@gmail.com";
+
     try {
+      // Para revendedores / visitantes / modo venda, usa o endpoint grounded /api/lumen
+      if (!isAdmin || activePersona === "geral" || activePersona === "lucro") {
+        try {
+          const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+          const apiRes = await fetch("/api/lumen", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              question: text,
+              history: [...messages, userMessage].slice(-6)
+            })
+          });
+
+          if (apiRes.ok) {
+            const payload = await apiRes.json();
+            if (payload?.dailyUsage) setDailyUsage(payload.dailyUsage);
+            if (payload?.answer) {
+              const assistantMsg = {
+                role: "assistant",
+                content: payload.answer,
+                cards: Array.isArray(payload.cards) ? payload.cards : [],
+                handoff: payload.handoff || null
+              };
+              const nextMessages = [...messages, userMessage, assistantMsg];
+              setMessages(nextMessages);
+              saveMemory(nextMessages, currentUser?.name || "Revendedor SMD");
+              setEmotion("happy");
+              setTimeout(() => setEmotion("normal"), 3000);
+              return;
+            }
+          } else if (apiRes.status === 429) {
+            const limitPayload = await apiRes.json().catch(() => ({}));
+            if (limitPayload?.dailyUsage) setDailyUsage(limitPayload.dailyUsage);
+            const limitMsg = {
+              role: "assistant",
+              content:
+                limitPayload?.error ||
+                "Limite diário de mensagens atingido por hoje. Fale direto com a fábrica pelo botão abaixo.",
+              cards: [],
+              handoff:
+                limitPayload?.handoff ||
+                buildHumanHandoffPayload({
+                  question: text,
+                  history: [...messages, userMessage].slice(-4),
+                  userName: currentUser?.name || "Afiliado",
+                  whatsappUrl: companySettings?.socialLinks?.whatsapp
+                })
+            };
+            setMessages((prev) => [...prev, limitMsg]);
+            setEmotion("normal");
+            return;
+          }
+        } catch {
+          // Fallback local abaixo caso esteja offline ou sem serverless
+        }
+
+        const ownOrders = currentUser
+          ? (orders || []).filter(
+              (o) =>
+                o.resellerEmail === currentUser.email ||
+                o.userId === currentUser.id
+            )
+          : [];
+        const localDet = runDeterministicLumenAgent({
+          question: text,
+          catalog: products || [],
+          orders: ownOrders,
+          walletBalance: Number(currentUser?.walletBalance ?? walletBalance ?? 0),
+          isAuthenticated: Boolean(currentUser),
+          userName: currentUser?.name || "Afiliado",
+          history: [...messages, userMessage].slice(-6),
+          companyWhatsapp: companySettings?.socialLinks?.whatsapp
+        });
+
+        if (localDet) {
+          const assistantMsg = {
+            role: "assistant",
+            content: localDet.answer,
+            cards: Array.isArray(localDet.cards) ? localDet.cards : [],
+            handoff: localDet.handoff || null
+          };
+          const nextMessages = [...messages, userMessage, assistantMsg];
+          setMessages(nextMessages);
+          saveMemory(nextMessages, currentUser?.name || "Revendedor SMD");
+          setEmotion("happy");
+          setTimeout(() => setEmotion("normal"), 3000);
+          return;
+        }
+      }
+
       const toolMap = {
         geral: "suporte-sistema",
         anuncio: "persona-anuncio",
@@ -570,12 +688,25 @@ export function SmdAssistantChat() {
       if (response && response.success && response.content) {
         const nextMessages = [...messages, userMessage, { role: "assistant", content: response.content }];
         setMessages(nextMessages);
-        saveMemory(nextMessages, "Revendedor SMD");
+        saveMemory(nextMessages, currentUser?.name || "Revendedor SMD");
         setEmotion("happy");
         setTimeout(() => setEmotion("normal"), 3000);
       } else {
-        const errMsg = response?.error || "Desculpe, ocorreu um erro ao consultar o Lumen.";
-        setMessages((prev) => [...prev, { role: "assistant", content: errMsg }]);
+        const handoff = buildHumanHandoffPayload({
+          question: text,
+          history: [...messages, userMessage].slice(-4),
+          userName: currentUser?.name || "Afiliado",
+          whatsappUrl: companySettings?.socialLinks?.whatsapp
+        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            content:
+              "Não consegui responder agora sem conexão com o servidor de IA — posso te encaminhar direto para a equipe da fábrica.",
+            handoff
+          }
+        ]);
         setEmotion("error");
         setTimeout(() => setEmotion("normal"), 3000);
       }
@@ -623,9 +754,25 @@ export function SmdAssistantChat() {
 
   const currentEmotion = isFocusMode ? "focus" : isIdle && !isOpen ? "sleeping" : emotion;
 
+  const proactiveAlerts = React.useMemo(() => {
+    if (!currentUser) return [];
+    const ownOrders = (orders || []).filter(
+      (o) => o.resellerEmail === currentUser.email || o.userId === currentUser.id
+    );
+    return buildProactiveAffiliateAlerts({ products: products || [], orders: ownOrders });
+  }, [currentUser, products, orders]);
+
   return (
     <>
       <SmdFlowCelebration />
+
+      {simulatorProduct && (
+        <ProfitCalculatorModal
+          product={simulatorProduct}
+          isOpen={Boolean(simulatorProduct)}
+          onClose={() => setSimulatorProduct(null)}
+        />
+      )}
 
       {/* === SPOTLIGHT COPILOTO IA MODAL === */}
       {showSpotlight && (
@@ -805,10 +952,10 @@ export function SmdAssistantChat() {
             {/* Especialidades / Persona Tabs */}
             <div className="bg-slate-950/90 border-b border-purple-500/20 px-2.5 py-1.5 flex items-center gap-1.5 overflow-x-auto scrollbar-none text-[11px] shrink-0">
               {[
-                { id: "geral", label: "Mentor", icon: "🚀" },
+                { id: "geral", label: "Vendedor IA", icon: "🚀" },
+                { id: "lucro", label: "Lucro & Ads", icon: "💰" },
                 { id: "zap", label: "Zap Objeções", icon: "💬" },
                 { id: "seo", label: "Auditor SEO", icon: "🔍" },
-                { id: "lucro", label: "Lucro Real", icon: "💰" },
                 { id: "copy", label: "Copy Anúncio", icon: "✨" },
                 { id: "tecnico", label: "Técnico Fabril", icon: "🏭" },
               ].map((p) => (
@@ -831,6 +978,47 @@ export function SmdAssistantChat() {
                 </button>
               ))}
             </div>
+
+            {/* Fase 1 Botões Rápidos Fixos + Fase 2 Alertas */}
+            {activePersona !== "zap" && activePersona !== "seo" && !showTutorials && (
+              <div className="bg-slate-950/75 border-b border-slate-800 px-2.5 py-1.5 space-y-1.5 shrink-0">
+                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+                  {QUICK_PILLS.map((pill) => (
+                    <button
+                      key={pill.label}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleSend(pill.prompt)}
+                      className="px-2.5 py-1 rounded-full bg-purple-600/25 hover:bg-purple-600/45 border border-purple-500/40 text-purple-200 hover:text-white text-[10px] font-bold whitespace-nowrap transition cursor-pointer"
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                  {NICHE_PILLS.map((niche) => (
+                    <button
+                      key={niche.label}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleSend(niche.prompt)}
+                      className="px-2 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-[10px] font-semibold whitespace-nowrap transition cursor-pointer"
+                    >
+                      {niche.label}
+                    </button>
+                  ))}
+                </div>
+
+                {proactiveAlerts.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1 text-[10px] text-amber-200">
+                    <span className="truncate">{proactiveAlerts[0].text}</span>
+                    {dailyUsage && (
+                      <span className="text-[9px] font-mono text-slate-400 shrink-0">
+                        {dailyUsage.used}/{dailyUsage.limit}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Content Body */}
             {activePersona === "zap" ? (
@@ -883,6 +1071,108 @@ export function SmdAssistantChat() {
                           >
                             {parsed.cleanText}
                           </div>
+
+                          {/* Product Cards Reais retornados pelo /api/lumen */}
+                          {m.role === "assistant" && Array.isArray(m.cards) && m.cards.length > 0 && (
+                            <div className="space-y-1.5 mt-1">
+                              {m.cards.map((card) => {
+                                const catalogProd = (products || []).find((p) => p.id === card.id);
+                                const simTarget = catalogProd || {
+                                  id: card.id,
+                                  title: card.title,
+                                  wholesalePrice: card.wholesalePrice || 0,
+                                  suggestedRetailPrice: card.suggestedRetailPrice || 0,
+                                  image: card.image,
+                                  pricingType: 'fixed'
+                                };
+                                return (
+                                  <div
+                                    key={card.id}
+                                    className="bg-slate-900/95 border border-purple-500/30 rounded-xl p-2 flex items-center gap-2.5 shadow-sm"
+                                  >
+                                    {card.image ? (
+                                      <img
+                                        src={card.image}
+                                        alt={card.title}
+                                        className="w-11 h-11 rounded-lg object-cover border border-slate-700 shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="w-11 h-11 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-500 text-xs shrink-0">
+                                        📦
+                                      </div>
+                                    )}
+                                    <div className="flex-1 min-w-0">
+                                      <p className="text-[11px] font-bold text-white truncate" title={card.title}>
+                                        {card.title}
+                                      </p>
+                                      <div className="flex flex-wrap items-center gap-x-2 text-[10px] font-mono">
+                                        {card.wholesalePrice !== null && (
+                                          <span className="text-amber-300">
+                                            Atac: R$ {Number(card.wholesalePrice).toFixed(2).replace('.', ',')}
+                                          </span>
+                                        )}
+                                        {card.suggestedRetailPrice !== null && (
+                                          <span className="text-slate-300">
+                                            Sug: R$ {Number(card.suggestedRetailPrice).toFixed(2).replace('.', ',')}
+                                          </span>
+                                        )}
+                                        {card.estimatedNetProfit !== null && (
+                                          <span className="text-emerald-400 font-bold">
+                                            Est.: R$ {Number(card.estimatedNetProfit).toFixed(2).replace('.', ',')}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-1.5 mt-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => setSimulatorProduct(simTarget)}
+                                          className="px-2 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white text-[9px] font-bold transition"
+                                        >
+                                          Simular Lucro
+                                        </button>
+                                        {catalogProd && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              addToCart(catalogProd, 1);
+                                              playChime('action');
+                                            }}
+                                            className="px-2 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[9px] font-extrabold transition"
+                                          >
+                                            Comprar
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Botão de Handoff Humano (Falar com a Fábrica) */}
+                          {m.role === "assistant" && m.handoff?.needed && (
+                            <div className="flex flex-wrap gap-1.5 mt-1">
+                              <a
+                                href={m.handoff.whatsappUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] inline-flex items-center gap-1 shadow-sm"
+                              >
+                                <MessageSquare className="size-3" /> Chamar Fábrica no WhatsApp
+                              </a>
+                              {m.handoff.telegramUrl && (
+                                <a
+                                  href={m.handoff.telegramUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[10px] inline-flex items-center gap-1 shadow-sm"
+                                >
+                                  <Send className="size-3" /> Telegram Fábrica
+                                </a>
+                              )}
+                            </div>
+                          )}
 
                           {/* Action Buttons dentro da mensagem */}
                           {parsed.actions.length > 0 && (

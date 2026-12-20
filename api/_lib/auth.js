@@ -124,3 +124,57 @@ export async function requireSupabaseUser(req, res, { requireAdmin = false } = {
     return null;
   }
 }
+
+/**
+ * Resolve o usuário Supabase caso haja Bearer token válido no header, sem rejeitar visitantes anônimos.
+ * Retorna { user, token, isAdmin } ou null quando não autenticado ou token inválido.
+ */
+export async function getOptionalSupabaseUser(req) {
+  const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token) return null;
+
+  const { url, anonKey, serviceRoleKey, adminEmail } = getSupabaseServerConfig();
+  const apiKey = serviceRoleKey || anonKey;
+  if (!url || !apiKey) return null;
+
+  try {
+    const userRes = await fetch(`${url}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        apikey: apiKey,
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!userRes.ok) return null;
+    const user = await userRes.json();
+    if (!user || !user.id) return null;
+
+    let isAdmin = (user.email || '').toLowerCase() === adminEmail;
+    if (!isAdmin && serviceRoleKey) {
+      try {
+        const roleRes = await fetch(
+          `${url}/rest/v1/users?id=eq.${encodeURIComponent(user.id)}&select=role`,
+          {
+            headers: {
+              apikey: serviceRoleKey,
+              Authorization: `Bearer ${serviceRoleKey}`,
+            },
+          }
+        );
+        if (roleRes.ok) {
+          const rows = await roleRes.json();
+          if (Array.isArray(rows) && rows[0]?.role === 'admin') {
+            isAdmin = true;
+          }
+        }
+      } catch {
+        // Ignora erro de consulta auxiliar
+      }
+    }
+
+    return { user, token, isAdmin };
+  } catch {
+    return null;
+  }
+}

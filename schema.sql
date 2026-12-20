@@ -185,6 +185,7 @@ ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS subtitle TEXT;
 ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS hero_settings JSONB;
 ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS items_per_row INT DEFAULT 4;
 ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS items_per_page INT DEFAULT 12;
+ALTER TABLE company_settings ADD COLUMN IF NOT EXISTS lumen_daily_limit INT DEFAULT 30;
 
 -- =============================================================================
 -- INSERÇÕES BÁSICAS INICIAIS
@@ -880,3 +881,34 @@ CREATE POLICY "private_docs_owner_delete" ON storage.objects
         bucket_id IN ('labels', 'vectors')
         AND ((storage.foldername(name))[1] = auth.uid()::text OR is_admin())
     );
+
+-- 13. AUDITORIA & CACHE DE CONVERSAS DO AGENTE LUMEN IA
+CREATE TABLE IF NOT EXISTS lumen_conversations (
+    id VARCHAR(64) PRIMARY KEY,
+    user_id VARCHAR(64) REFERENCES users(id) ON DELETE SET NULL,
+    user_email VARCHAR(255),
+    session_key VARCHAR(128),
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    intent VARCHAR(64) DEFAULT 'general',
+    product_ids JSONB DEFAULT '[]'::jsonb,
+    answer_source VARCHAR(32) DEFAULT 'deterministic',
+    handoff_triggered BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_lumen_conv_user_created ON lumen_conversations(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_lumen_conv_session_created ON lumen_conversations(session_key, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_lumen_conv_created ON lumen_conversations(created_at DESC);
+
+ALTER TABLE lumen_conversations ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "lumen_conv_admin_select" ON lumen_conversations;
+CREATE POLICY "lumen_conv_admin_select" ON lumen_conversations
+    FOR SELECT TO authenticated
+    USING (is_admin());
+
+DROP POLICY IF EXISTS "lumen_conv_self_insert" ON lumen_conversations;
+CREATE POLICY "lumen_conv_self_insert" ON lumen_conversations
+    FOR INSERT TO authenticated
+    WITH CHECK (user_id = auth.uid()::text OR is_admin());
