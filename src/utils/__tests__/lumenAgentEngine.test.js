@@ -6,7 +6,8 @@ import {
   buildLumenPromptWithCatalogContext,
   buildPostingCalendarByNiche,
   analyzeAffiliatePerformance,
-  buildFactoryLumenAdminInsights
+  buildFactoryLumenAdminInsights,
+  sanitizeLumenOutputText
 } from '../lumenAgentEngine';
 import { calculateRealProfit, calculateAdsSimulation } from '../channelPricing';
 
@@ -109,19 +110,87 @@ describe('lumenAgentEngine - Agente de IA Vendedor (Fases 1 e 2)', () => {
     const calcDre = calculateRealProfit({
       wholesaleCost: 39.49,
       salePrice: 89.99,
-      channelId: 'shopee_fge'
+      channelId: 'shopee_standard'
     });
     const calcAdsBase = calculateAdsSimulation({
       profitBeforeAds: calcDre.netProfit,
       salePrice: 89.99
     });
 
+    expect(res.calculatorData.dre.netProfit).toBeCloseTo(33.90, 2);
+    expect(res.calculatorData.ads.base.netProfitWithAds).toBeCloseTo(23.90, 2);
     expect(res.calculatorData.dre.netProfit).toBeCloseTo(calcDre.netProfit, 2);
     expect(res.calculatorData.ads.base.netProfitWithAds).toBeCloseTo(calcAdsBase.netProfitWithAds, 2);
+    expect(res.answer).toContain('33,90');
+    expect(res.answer).toContain('23,90');
     expect(res.answer).toContain('10,00'); // padrão Base Ads
     expect(res.answer).toContain('6,54'); // padrão Otimista Ads
     expect(res.answer).toContain('16,67'); // padrão Conservador Ads
     expect(res.answer).toContain(ESTIMATE_DISCLAIMER);
+  });
+
+  it('resolve variação exata (Nome 50cm vs base 30cm) e garante zero vazamento de jargão/ACTION tags', () => {
+    const multiVarCatalog = [
+      {
+        id: 'prod-nome-multi',
+        title: 'Nome Personalizado em MDF 3D',
+        category: 'Decoração & Nomes',
+        pricingType: 'fixed',
+        wholesalePrice: 29.49,
+        suggestedRetailPrice: 65.99,
+        leadTimeDays: 2,
+        status: 'approved',
+        variations: [
+          { name: 'Branco 30cm', detectedDim: '30cm', wholesalePrice: 29.49, price: 65.99 },
+          { name: 'Dourado 50cm', detectedDim: '50cm', wholesalePrice: 39.49, price: 89.99 },
+          { name: 'Preto 60cm', detectedDim: '60cm', wholesalePrice: 44.49, price: 95.99 }
+        ]
+      }
+    ];
+
+    const res50 = runDeterministicLumenAgent({
+      question: 'Quanto ganho no Nome 50cm na Shopee com Ads?',
+      catalog: multiVarCatalog,
+      isAuthenticated: true
+    });
+
+    expect(res50.handled).toBe(true);
+    expect(res50.intent).toBe('profit_ads_calculation');
+    expect(res50.cards[0].wholesalePrice).toBeCloseTo(39.49, 2);
+    expect(res50.cards[0].suggestedRetailPrice).toBeCloseTo(89.99, 2);
+    expect(res50.answer).toContain('39,49');
+    expect(res50.answer).toContain('89,99');
+    expect(res50.answer).toContain('33,90');
+    expect(res50.answer).toContain('23,90');
+    expect(res50.answer).not.toContain('Atacado fábrica');
+    expect(res50.answer).not.toContain('[[ACTION:');
+
+    const cleaned = sanitizeLumenOutputText(
+      'Olá dono da fábrica! Custo de fabricação R$ 29,49.\n[[ACTION:GENERATE_COPY:prod-nome-multi:Nome]]',
+      { isFactoryAdminView: false }
+    );
+    expect(cleaned).not.toContain('[[ACTION:');
+    expect(cleaned.toLowerCase()).not.toContain('dono da fábrica');
+    expect(cleaned.toLowerCase()).not.toContain('custo de fabricação');
+
+    const promptCtx = buildLumenPromptWithCatalogContext({
+      question: 'Detalhes do Nome 50cm',
+      catalog: multiVarCatalog,
+      isAuthenticated: true
+    });
+    expect(promptCtx.messages[0].content).toContain('39,49');
+    expect(promptCtx.messages[0].content).toContain('89,99');
+    expect(promptCtx.messages[0].content).toContain('NUNCA emita tags [[ACTION:...]]');
+
+    const pizzaOos = runDeterministicLumenAgent({
+      question: 'Como fazer pizza caseira?',
+      catalog: multiVarCatalog,
+      isAuthenticated: true
+    });
+    expect(pizzaOos.intent).toBe('out_of_scope');
+    expect(pizzaOos.handoff?.needed).toBe(true);
+    expect(pizzaOos.answer.toLowerCase()).not.toContain('insumos');
+    expect(pizzaOos.answer.toLowerCase()).not.toContain('produção interna');
   });
 
   it('sugere produtos reais por nicho e gera legenda a partir do Kit Mídia', () => {

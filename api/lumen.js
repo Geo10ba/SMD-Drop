@@ -9,6 +9,7 @@ import {
   buildLumenPromptWithCatalogContext,
   buildHumanHandoffPayload,
   buildFactoryLumenAdminInsights,
+  sanitizeLumenOutputText,
   DEFAULT_WHATSAPP_HANDOFF_URL
 } from '../src/utils/lumenAgentEngine.js';
 import { deserializeProductFromSupabase } from '../src/utils/productSerialization.js';
@@ -411,13 +412,14 @@ export default async function handler(req, res) {
   });
 
   if (deterministic) {
+    const cleanDetAnswer = sanitizeLumenOutputText(deterministic.answer, { isFactoryAdminView: false });
     await logLumenConversation({
       supabaseUrl,
       serviceKey: serviceRoleKey,
       auth,
       sessionKey,
       question: cleanQuestion,
-      answer: deterministic.answer,
+      answer: cleanDetAnswer,
       intent: deterministic.intent,
       productIds: (deterministic.cards || []).map((c) => c.id),
       source: deterministic.source,
@@ -426,7 +428,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       success: true,
-      answer: deterministic.answer,
+      answer: cleanDetAnswer,
       intent: deterministic.intent,
       source: deterministic.source,
       cards: deterministic.cards || [],
@@ -452,10 +454,11 @@ export default async function handler(req, res) {
   });
 
   const llmAnswer = await callServerLlm(messages);
-  const unsureRegex = /(nao sei|não sei|nao tenho|não tenho essa informa|fora do escopo|nao consegui|não encontrei)/i;
-  const finalAnswer =
+  const unsureRegex = /(nao sei|não sei|nao tenho|não tenho essa informa|fora do escopo|nao consegui|não encontrei|posso te ajudar apenas|ajudo apenas|whatsapp|atendimento humano)/i;
+  const rawFinalAnswer =
     llmAnswer ||
-    'Não tenho essa informação confirmada aqui no catálogo agora — para não inventar preço ou prazo, posso te encaminhar direto para a equipe da fábrica.';
+    'Não tenho essa informação confirmada aqui no catálogo agora — para não inventar preço ou prazo, fale com o nosso atendimento no WhatsApp.';
+  const finalAnswer = sanitizeLumenOutputText(rawFinalAnswer, { isFactoryAdminView: false });
   const needsHandoff = !llmAnswer || unsureRegex.test(finalAnswer);
   const handoff = needsHandoff
     ? buildHumanHandoffPayload({

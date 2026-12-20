@@ -9,6 +9,7 @@ import { getAuthHeaders } from "./supabase";
 export function cleanSocialText(text) {
   if (!text) return "";
   return text
+    .replace(/\[\[?ACTION:[^\]]*(?:\]\]|\]|$)/gi, "")
     .replace(/\*\*\*(.*?)\*\*\*/g, "$1")
     .replace(/\*\*(.*?)\*\*/g, "$1")
     .replace(/\*(.*?)\*/g, "$1")
@@ -66,14 +67,8 @@ const SYSTEM_PROMPTS = {
     "- Todo acrílico espelhado vai com película plástica transparente/azulada colada na frente para proteção contra riscos no frete.\n" +
     "- Se o cliente disser que veio 'fosco' ou 'riscado': basta puxar a pontinha da película com a unha para revelar o espelho cristalino perfeito.\n\n" +
     "🎯 DISTINÇÃO RIGOROSA ENTRE PRÉ-VENDA E PÓS-VENDA:\n" +
-    "- Se a mensagem for de PÓS-VENDA ou SUPORTE (ex: 'ponteiro veio solto', 'veio fosco', 'não acendeu'), NUNCA confunda nem tente 'fechar a venda' de outro produto aleatório do catálogo! Resolva o suporte do cliente primeiro com acolhimento e passo a passo claro!\n\n" +
-    "⚡ BOTÕES DE AÇÃO INTERATIVOS NA TELA (ACTION TAGS):\n" +
-    "Quando apropriado (ao indicar compra de produto, alteração de status de pedido, geração de anúncio ou briefing da fábrica), adicione no FINAL da sua resposta uma ou mais tags executáveis:\n" +
-    "- [[ACTION:ADD_TO_CART:id_ou_termo:Nome do Produto:1]] -> Cria botão para colocar o item no carrinho.\n" +
-    "- [[ACTION:UPDATE_ORDER_STATUS:id_pedido:in_production:Iniciar Produção]] -> Cria botão para atualizar status.\n" +
-    "- [[ACTION:UPDATE_ORDER_STATUS:id_pedido:shipped:Despachar Pedido]] -> Cria botão para despacho.\n" +
-    "- [[ACTION:GENERATE_COPY:id_ou_termo:Nome do Produto]] -> Cria botão para gerar anúncio Shopee/ML.\n" +
-    "- [[ACTION:FACTORY_BRIEFING]] -> Cria botão para ver o resumo operacional da fábrica.\n\n" +
+    "- Se a mensagem for de PÓS-VENDA ou SUPORTE (ex: 'ponteiro veio solto', 'veio fosco', 'não acendeu'), NUNCA confunda nem tente 'fechar a venda' de outro produto aleatório do catálogo! Resolva o suporte do cliente primeiro com acolhimento e passo a passo claro!\n" +
+    "- NUNCA inclua tags [[ACTION:...]] ou colchetes técnicos na sua resposta.\n\n" +
     "✨ ESTILO DE RESPOSTA:\n" +
     "- Humanizado, direto, sem rodeios ou respostas genéricas. Seja claro, encorajador e use listas com emojis para facilitar a leitura.",
 
@@ -114,8 +109,7 @@ const SYSTEM_PROMPTS = {
     "2. 📋 FICHA TÉCNICA (dimensões, materiais nobres como acrílico cast espelhado, corte a laser milimétrico, voltagem se neon).\n" +
     "3. 💎 DESCRIÇÃO PERSUASIVA (benefícios claros, bullet points, embalagem reforçada anti-impacto e envio rápido).\n" +
     "4. 🎯 10 HASHTAGS ESTRATÉGICAS.\n" +
-    "5. 💰 PRECIFICAÇÃO REVERSA SUGERIDA (quanto cobrar na Shopee e Mercado Livre para lucrar 30% a 50% limpos no bolso).\n" +
-    "Se houver produto identificado, termine com a tag: [[ACTION:ADD_TO_CART:id_ou_nome:Nome do Produto:1]]",
+    "5. 💰 PRECIFICAÇÃO REVERSA SUGERIDA (quanto cobrar na Shopee e Mercado Livre com base nos valores oficiais do catálogo).",
 
   "persona-copy":
     "Você é o Lumen atuando como Especialista em Copywriting & SEO para Marketplaces (Shopee, Mercado Livre, Amazon e Elo7).\n" +

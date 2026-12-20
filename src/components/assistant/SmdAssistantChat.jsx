@@ -18,7 +18,8 @@ import { getAuthHeaders } from "../../lib/supabase";
 import {
   runDeterministicLumenAgent,
   buildProactiveAffiliateAlerts,
-  buildHumanHandoffPayload
+  buildHumanHandoffPayload,
+  sanitizeLumenOutputText
 } from "../../utils/lumenAgentEngine";
 import { ProfitCalculatorModal } from "../reseller/ProfitCalculatorModal";
 import { useStore } from "../../context/StoreContext";
@@ -346,11 +347,12 @@ export function SmdAssistantChat() {
     }
 
     const isAdmin = currentUser?.role === 'admin' || currentUser?.email?.toLowerCase() === 'geovancalado@gmail.com';
+    const isFactoryAdminView = viewMode === 'factory' && isAdmin;
     const userBalanceNum = Number(currentUser?.walletBalance || walletBalance || 0).toFixed(2);
     
     let userText = 'Revendedor Visitante (Não Logado)';
     if (currentUser) {
-      if (isAdmin) {
+      if (isFactoryAdminView) {
         userText = `👑 USUÁRIO CONECTADO: ${currentUser.name} (PROPRIETÁRIO & ADMINISTRADOR DA FÁBRICA SMD DROP).\n` +
           `⚠️ DIRETRIZ ABSOLUTA PARA O LUMEN: Você está falando diretamente com o DONO DA FÁBRICA / SEU CHEFE (Geovan Calado)! ` +
           `JAMAIS o trate como revendedor, NUNCA invente níveis como "VIP Gold", e NUNCA fale em "desconto" ou "100% de desconto". ` +
@@ -361,14 +363,14 @@ export function SmdAssistantChat() {
     }
 
     const cartSummary = cart && cart.length > 0
-      ? `${cart.length} item(ns) adicionado(s) (Subtotal Atacado: R$ ${cart.reduce((acc, i) => acc + (parseFloat(i.wholesalePrice || i.price || 0) * (i.quantity || 1)), 0).toFixed(2)})`
+      ? `${cart.length} item(ns) adicionado(s) (Subtotal: R$ ${cart.reduce((acc, i) => acc + (parseFloat(i.wholesalePrice || i.price || 0) * (i.quantity || 1)), 0).toFixed(2)})`
       : 'Carrinho de compras vazio.';
 
     const activeProds = (products || []).filter(p => p.status === 'approved' || p.status === 'ativo' || (!p.status && p.inStock));
     const draftProds = (products || []).filter(p => p.status === 'rascunho' || p.status === 'draft' || (!p.status && !p.inStock));
 
     const prodList = activeProds.length > 0
-      ? activeProds.map((p) => `- ${p.title} (Categoria: ${p.category || 'Geral'}, Custo Atacado: R$ ${parseFloat(p.wholesalePrice || p.pricePerM2 || 0).toFixed(2)})`).join('\n')
+      ? activeProds.map((p) => `- ${p.title} (Categoria: ${p.category || 'Geral'}, Seu preço: R$ ${parseFloat(p.wholesalePrice || p.pricePerM2 || 0).toFixed(2)}, Preço sugerido: R$ ${parseFloat(p.suggestedRetailPrice || 0).toFixed(2)})`).join('\n')
       : 'Nenhum produto ativo no catálogo público.';
 
     const safeMaterials = materials || [];
@@ -387,13 +389,13 @@ export function SmdAssistantChat() {
             cancelled: 'Cancelado'
           };
           const statusLabel = statusMap[o.status] || o.status || 'Em Processamento';
-          return `- Pedido #${o.id || o.orderNumber}: Status = "${statusLabel}", Total Atacado = R$ ${(parseFloat(o.wholesaleTotal || o.total || 0)).toFixed(2)}, Rastreio = ${o.trackingCode || 'Aguardando envio'}`;
+          return `- Pedido #${o.id || o.orderNumber}: Status = "${statusLabel}", Valor = R$ ${(parseFloat(o.wholesaleTotal || o.total || 0)).toFixed(2)}, Rastreio = ${o.trackingCode || 'Aguardando envio'}`;
         }).join('\n')
       : 'Nenhum pedido cadastrado no momento.';
 
     
     let factoryContext = '';
-    if (isAdmin) {
+    if (isFactoryAdminView) {
       const metrics = buildFactoryBriefingMetrics({ orders, materials, products });
       factoryContext = `\n🏭 SITUAÇÃO OPERACIONAL DA FÁBRICA HOJE (DADOS AO VIVO):\n` +
         `- Pedidos Ativos em Andamento: ${metrics.activeCount} (Aguardando: ${metrics.pendingCount}, Em Produção: ${metrics.productionCount}, Despachados: ${metrics.shippedCount})\n` +
@@ -402,14 +404,17 @@ export function SmdAssistantChat() {
         `- Insumos Cadastrados: ${safeMaterials.length}\n`;
     }
 
+    const materialsSection = isFactoryAdminView ? `\n\n🛠️ MATERIAIS DE FÁBRICA DISPONÍVEIS:\n${matList}` : '';
+    const catalogHeaderCount = isFactoryAdminView ? `${activeProds.length} ativos, ${draftProds.length} rascunhos` : `${activeProds.length} ativos`;
+
     return `📍 LOCALIZAÇÃO E CONTEXTO EM TEMPO REAL NA TELA DO USUÁRIO:\n` +
            `- Modo da Aplicação: ${modeText}\n` +
            `- Rota/URL: ${currentPath}\n` +
            `- Carrinho de Compras: ${cartSummary}\n` +
            `- ${activeProductText}\n\n` +
-           `👤 PERFIL DO REVENDEDOR CONECTADO:\n${userText}\n\n` +
-           `📦 PRODUTOS ATIVOS NO CATÁLOGO OFICIAL (${activeProds.length} ativos, ${draftProds.length} rascunhos):\n${prodList}\n\n` +
-           `🛠️ MATERIAIS DE FÁBRICA DISPONÍVEIS:\n${matList}\n\n` +
+           `👤 PERFIL CONECTADO:\n${userText}\n\n` +
+           `📦 PRODUTOS ATIVOS NO CATÁLOGO OFICIAL (${catalogHeaderCount}):\n${prodList}` +
+           `${materialsSection}\n\n` +
            `🚚 HISTÓRICO DE PEDIDOS DO USUÁRIO:\n${orderList}` + factoryContext;
   };
 
@@ -579,10 +584,11 @@ export function SmdAssistantChat() {
     const isAdmin =
       currentUser?.role === "admin" ||
       currentUser?.email?.toLowerCase() === "geovancalado@gmail.com";
+    const isFactoryAdminView = viewMode === "factory" && isAdmin;
 
     try {
-      // Para revendedores / visitantes / modo venda, usa o endpoint grounded /api/lumen
-      if (!isAdmin || activePersona === "geral" || activePersona === "lucro") {
+      // No Portal do Revendedor (ou pessoas gerais/lucro), sempre prioriza /api/lumen e motor determinístico
+      if (!isFactoryAdminView || activePersona === "geral" || activePersona === "lucro") {
         try {
           const headers = await getAuthHeaders({ "Content-Type": "application/json" });
           const apiRes = await fetch("/api/lumen", {
@@ -598,9 +604,10 @@ export function SmdAssistantChat() {
             const payload = await apiRes.json();
             if (payload?.dailyUsage) setDailyUsage(payload.dailyUsage);
             if (payload?.answer) {
+              const safeAnswer = sanitizeLumenOutputText(payload.answer, { isFactoryAdminView });
               const assistantMsg = {
                 role: "assistant",
-                content: payload.answer,
+                content: safeAnswer,
                 cards: Array.isArray(payload.cards) ? payload.cards : [],
                 handoff: payload.handoff || null
               };
@@ -616,16 +623,18 @@ export function SmdAssistantChat() {
             if (limitPayload?.dailyUsage) setDailyUsage(limitPayload.dailyUsage);
             const limitMsg = {
               role: "assistant",
-              content:
+              content: sanitizeLumenOutputText(
                 limitPayload?.error ||
-                "Limite diário de mensagens atingido por hoje. Fale direto com a fábrica pelo botão abaixo.",
+                  "Limite diário de mensagens atingido por hoje. Fale direto com o atendimento pelo botão abaixo.",
+                { isFactoryAdminView }
+              ),
               cards: [],
               handoff:
                 limitPayload?.handoff ||
                 buildHumanHandoffPayload({
                   question: text,
                   history: [...messages, userMessage].slice(-4),
-                  userName: currentUser?.name || "Afiliado",
+                  userName: currentUser?.name || "Revendedor",
                   whatsappUrl: companySettings?.socialLinks?.whatsapp
                 })
             };
@@ -650,7 +659,7 @@ export function SmdAssistantChat() {
           orders: ownOrders,
           walletBalance: Number(currentUser?.walletBalance ?? walletBalance ?? 0),
           isAuthenticated: Boolean(currentUser),
-          userName: currentUser?.name || "Afiliado",
+          userName: currentUser?.name || "Revendedor",
           history: [...messages, userMessage].slice(-6),
           companyWhatsapp: companySettings?.socialLinks?.whatsapp
         });
@@ -658,7 +667,7 @@ export function SmdAssistantChat() {
         if (localDet) {
           const assistantMsg = {
             role: "assistant",
-            content: localDet.answer,
+            content: sanitizeLumenOutputText(localDet.answer, { isFactoryAdminView }),
             cards: Array.isArray(localDet.cards) ? localDet.cards : [],
             handoff: localDet.handoff || null
           };
@@ -688,7 +697,8 @@ export function SmdAssistantChat() {
       });
 
       if (response && response.success && response.content) {
-        const nextMessages = [...messages, userMessage, { role: "assistant", content: response.content }];
+        const cleanContent = sanitizeLumenOutputText(response.content, { isFactoryAdminView });
+        const nextMessages = [...messages, userMessage, { role: "assistant", content: cleanContent }];
         setMessages(nextMessages);
         saveMemory(nextMessages, currentUser?.name || "Revendedor SMD");
         setEmotion("happy");
@@ -697,7 +707,7 @@ export function SmdAssistantChat() {
         const handoff = buildHumanHandoffPayload({
           question: text,
           history: [...messages, userMessage].slice(-4),
-          userName: currentUser?.name || "Afiliado",
+          userName: currentUser?.name || "Revendedor",
           whatsappUrl: companySettings?.socialLinks?.whatsapp
         });
         setMessages((prev) => [
@@ -705,7 +715,7 @@ export function SmdAssistantChat() {
           {
             role: "assistant",
             content:
-              "Não consegui responder agora sem conexão com o servidor de IA — posso te encaminhar direto para a equipe da fábrica.",
+              "Não consegui responder agora — posso te encaminhar direto para o atendimento no WhatsApp.",
             handoff
           }
         ]);
@@ -728,7 +738,54 @@ export function SmdAssistantChat() {
     setSpotlightResult(null);
     setEmotion("thinking");
 
+    const isAdmin =
+      currentUser?.role === "admin" ||
+      currentUser?.email?.toLowerCase() === "geovancalado@gmail.com";
+    const isFactoryAdminView = viewMode === "factory" && isAdmin;
+
     try {
+      if (!isFactoryAdminView) {
+        try {
+          const headers = await getAuthHeaders({ "Content-Type": "application/json" });
+          const apiRes = await fetch("/api/lumen", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              question: spotlightInput,
+              history: []
+            })
+          });
+          if (apiRes.ok) {
+            const payload = await apiRes.json();
+            if (payload?.answer) {
+              setSpotlightResult(sanitizeLumenOutputText(payload.answer, { isFactoryAdminView }));
+              setEmotion("happy");
+              setTimeout(() => setEmotion("normal"), 3000);
+              return;
+            }
+          }
+        } catch {
+          // Fallback abaixo
+        }
+
+        const localDet = runDeterministicLumenAgent({
+          question: spotlightInput,
+          catalog: products || [],
+          orders: [],
+          walletBalance: Number(currentUser?.walletBalance ?? walletBalance ?? 0),
+          isAuthenticated: Boolean(currentUser),
+          userName: currentUser?.name || "Revendedor",
+          history: [],
+          companyWhatsapp: companySettings?.socialLinks?.whatsapp
+        });
+        if (localDet?.answer) {
+          setSpotlightResult(sanitizeLumenOutputText(localDet.answer, { isFactoryAdminView }));
+          setEmotion("happy");
+          setTimeout(() => setEmotion("normal"), 3000);
+          return;
+        }
+      }
+
       const response = await askLumenAssistant({
         tool: "suporte-sistema",
         input: spotlightInput,
@@ -737,7 +794,7 @@ export function SmdAssistantChat() {
       });
 
       if (response && response.success && response.content) {
-        setSpotlightResult(response.content);
+        setSpotlightResult(sanitizeLumenOutputText(response.content, { isFactoryAdminView }));
         setEmotion("happy");
         setTimeout(() => setEmotion("normal"), 3000);
       } else {
@@ -1074,7 +1131,11 @@ export function SmdAssistantChat() {
               <>
                 <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-950/50">
                   {messages.map((m, idx) => {
-                    const parsed = m.role === "assistant" ? parseLumenActions(m.content) : { cleanText: m.content, actions: [] };
+                    const isAdminRole = currentUser?.role === "admin" || currentUser?.email?.toLowerCase() === "geovancalado@gmail.com";
+                    const isFactoryView = viewMode === "factory" && isAdminRole;
+                    const parsed = m.role === "assistant"
+                      ? parseLumenActions(sanitizeLumenOutputText(m.content, { isFactoryAdminView: isFactoryView }))
+                      : { cleanText: m.content, actions: [] };
                     return (
                       <div key={idx} className={`flex gap-2.5 ${m.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
                         <div
@@ -1133,12 +1194,12 @@ export function SmdAssistantChat() {
                                       <div className="flex flex-wrap items-center gap-x-2 text-[10px] font-mono">
                                         {card.wholesalePrice !== null && (
                                           <span className="text-amber-300">
-                                            Atac: R$ {Number(card.wholesalePrice).toFixed(2).replace('.', ',')}
+                                            Seu preço: R$ {Number(card.wholesalePrice).toFixed(2).replace('.', ',')}
                                           </span>
                                         )}
                                         {card.suggestedRetailPrice !== null && (
                                           <span className="text-slate-300">
-                                            Sug: R$ {Number(card.suggestedRetailPrice).toFixed(2).replace('.', ',')}
+                                            Sugerido: R$ {Number(card.suggestedRetailPrice).toFixed(2).replace('.', ',')}
                                           </span>
                                         )}
                                         {card.estimatedNetProfit !== null && (

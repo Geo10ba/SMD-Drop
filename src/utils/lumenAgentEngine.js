@@ -55,7 +55,26 @@ function normalizeText(str) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/(\d+)\s+cm\b/g, '$1cm')
     .trim();
+}
+
+export function sanitizeLumenOutputText(text, { isFactoryAdminView = false } = {}) {
+  let out = String(text || '')
+    .replace(/\[\[?ACTION:[^\]]*(?:\]\]|\]|$)/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (!isFactoryAdminView && out) {
+    out = out
+      .replace(/custo\s+(?:de\s+)?(?:fabrica[cç][aã]o|produ[cç][aã]o|fabril|interno|atacado)/gi, 'seu preço')
+      .replace(/atacado\s+f[aá]brica/gi, 'seu preço')
+      .replace(/(?:dono\s+da\s+f[aá]brica|propriet[aá]rio\s+da\s+f[aá]brica|seu\s+chefe)/gi, 'revendedor')
+      .replace(/estoque\s+interno\s+(?:de\s+)?insumos?/gi, 'disponibilidade sob demanda')
+      .replace(/insumos?\s+(?:da\s+f[aá]brica|internos?)/gi, 'materiais do produto');
+  }
+
+  return out;
 }
 
 function hasWholeWordOrPhrase(normalizedHaystack, rawKeyword) {
@@ -113,7 +132,7 @@ export function isForbiddenFactoryOrOtherAffiliateQuery(question) {
   if (!q) return { forbidden: false };
 
   const factoryCostRegex =
-    /(custo interno|custo de producao|custo da fabrica|quanto a fabrica paga|quanto custa a chapa|factory_cost|factorycost|lucro da fabrica|margem da fabrica|custo do mdf pra fabrica|quanto sai pra fabrica)/i;
+    /(custo interno|custo de producao|custo de fabricacao|custo da fabrica|quanto a fabrica paga|quanto custa a chapa|factory_cost|factorycost|lucro da fabrica|margem da fabrica|custo do mdf pra fabrica|quanto sai pra fabrica|custo dos? insumos?|estoque interno|producao interna)/i;
   if (factoryCostRegex.test(q)) {
     return { forbidden: true, reason: 'factory_internal_cost' };
   }
@@ -128,21 +147,92 @@ export function isForbiddenFactoryOrOtherAffiliateQuery(question) {
 }
 
 /**
- * Detecta canal mencionado pelo usuário (padrão: Shopee FGE por ser o mais usado pelos afiliados).
+ * Detecta canal mencionado pelo usuário.
+ * Menção explícita a "Shopee" usa Shopee Padrão (14% + R$ 4,00); "Shopee FGE" / "Frete Grátis" usa FGE (20% + R$ 4,00).
  */
 export function detectChannelFromQuestion(question, fallbackChannel = 'shopee_fge') {
   const q = normalizeText(question);
   if (q.includes('premium') && (q.includes('ml') || q.includes('mercado'))) return 'ml_premium';
   if (q.includes('ml') || q.includes('mercado livre') || q.includes('mercadolivre')) return 'ml_classic';
-  if (q.includes('shopee padrao') || q.includes('shopee sem frete')) return 'shopee_standard';
-  if (q.includes('shopee')) return 'shopee_fge';
+  if (q.includes('shopee')) {
+    if (q.includes('fge') || q.includes('frete gratis') || q.includes('frete extra')) {
+      return 'shopee_fge';
+    }
+    return 'shopee_standard';
+  }
   if (q.includes('amazon')) return 'amazon_br';
   if (q.includes('direto') || q.includes('whatsapp') || q.includes('loja propria') || q.includes('instagram')) return 'direct_sale';
   return SALES_CHANNELS[fallbackChannel] ? fallbackChannel : 'shopee_fge';
 }
 
 /**
- * Encontra o produto mais próximo da pergunta ou o ativo em tela.
+ * Encontra a variação exata citada na pergunta (ex.: "50cm", "Dourado 60cm").
+ */
+export function findMatchingVariation(question, product) {
+  const vars = Array.isArray(product?.variations) ? product.variations : [];
+  if (vars.length === 0) return null;
+
+  const q = normalizeText(question);
+  const sizeMatch = q.match(/\b(\d{2,3}cm)\b/);
+  const requestedSize = sizeMatch ? sizeMatch[1] : null;
+
+  const stopWords = new Set(['qual', 'quanto', 'ganho', 'nesse', 'desse', 'neste', 'sobre', 'shopee', 'mercado', 'livre', 'com', 'sem', 'para', 'pra', 'ads', 'lucro', 'lucra', 'mais', 'produto', 'produtos', 'me', 'uma', 'como', 'fazer', 'anuncio', 'legenda', 'copy', 'kit', 'midia', 'do', 'da', 'de', 'no', 'na', 'em', 'por', 'fge', 'padrao']);
+  const tokens = q.split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !stopWords.has(t));
+
+  let bestVar = null;
+  let bestScore = 0;
+
+  for (const v of vars) {
+    const vRawLabel = String(v?.name || v?.rawName || v?.label || v?.title || v?.detectedDim || '').trim();
+    const vNorm = normalizeText(`${vRawLabel} ${v?.detectedDim || ''}`);
+    if (!vNorm) continue;
+
+    let score = 0;
+    const varSizeMatch = vNorm.match(/\b(\d{2,3}cm)\b/);
+    const varSize = varSizeMatch ? varSizeMatch[1] : null;
+
+    if (requestedSize) {
+      if (varSize === requestedSize || hasWholeWordOrPhrase(vNorm, requestedSize)) {
+        score += 10;
+      } else if (varSize && varSize !== requestedSize) {
+        continue;
+      }
+    }
+
+    for (const tk of tokens) {
+      if (tk !== requestedSize && hasWholeWordOrPhrase(vNorm, tk)) {
+        score += 3;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestVar = v;
+    }
+  }
+
+  if (!bestVar || bestScore === 0) return null;
+
+  const baseW = Number(product?.wholesalePrice ?? product?.wholesale_price ?? 0) || 0;
+  const baseR = Number(product?.suggestedRetailPrice ?? product?.suggested_retail_price ?? 0) || 0;
+  const varW = Number(bestVar?.wholesalePrice ?? bestVar?.wholesale_price ?? 0) || baseW;
+  const varR = Number(bestVar?.price ?? bestVar?.suggestedPrice ?? bestVar?.suggestedRetailPrice ?? bestVar?.suggested_retail_price ?? 0) || baseR;
+
+  const rawName = String(bestVar?.name || bestVar?.rawName || bestVar?.label || bestVar?.title || bestVar?.detectedDim || '').trim();
+  const label = requestedSize && bestScore === 10
+    ? requestedSize
+    : (rawName || requestedSize || 'Variação');
+
+  return {
+    variation: bestVar,
+    label,
+    wholesalePrice: varW,
+    suggestedRetailPrice: varR
+  };
+}
+
+/**
+ * Encontra o produto mais próximo da pergunta (incluindo busca em variações) ou o ativo em tela.
  */
 export function findBestMatchingProduct(question, catalog, activeProductId = null) {
   const safeCatalog = (Array.isArray(catalog) ? catalog : [])
@@ -152,7 +242,7 @@ export function findBestMatchingProduct(question, catalog, activeProductId = nul
   if (safeCatalog.length === 0) return null;
 
   const q = normalizeText(question);
-  const stopWords = new Set(['qual', 'quanto', 'ganho', 'nesse', 'desse', 'neste', 'sobre', 'shopee', 'mercado', 'livre', 'com', 'sem', 'para', 'pra', 'ads', 'lucro', 'lucra', 'mais', 'produto', 'produtos', 'me', 'uma', 'como', 'fazer', 'anuncio', 'legenda', 'copy', 'kit', 'midia', 'do', 'da', 'de', 'no', 'na', 'em', 'por']);
+  const stopWords = new Set(['qual', 'quanto', 'ganho', 'nesse', 'desse', 'neste', 'sobre', 'shopee', 'mercado', 'livre', 'com', 'sem', 'para', 'pra', 'ads', 'lucro', 'lucra', 'mais', 'produto', 'produtos', 'me', 'uma', 'como', 'fazer', 'anuncio', 'legenda', 'copy', 'kit', 'midia', 'do', 'da', 'de', 'no', 'na', 'em', 'por', 'fge', 'padrao']);
   const tokens = q.split(/[^a-z0-9]+/).filter((t) => t.length >= 2 && !stopWords.has(t));
 
   let best = null;
@@ -161,9 +251,14 @@ export function findBestMatchingProduct(question, catalog, activeProductId = nul
   for (const prod of safeCatalog) {
     const titleNorm = normalizeText(prod.title);
     const catNorm = normalizeText(prod.category);
+    const varsNorm = Array.isArray(prod.variations)
+      ? prod.variations.map((v) => normalizeText(`${v?.name || ''} ${v?.rawName || ''} ${v?.label || ''} ${v?.detectedDim || ''}`)).filter(Boolean)
+      : [];
+
     let score = 0;
     for (const tk of tokens) {
       if (titleNorm.includes(tk)) score += 3;
+      else if (varsNorm.some((vn) => vn.includes(tk))) score += 3;
       else if (catNorm.includes(tk)) score += 1;
     }
     if (score > bestScore) {
@@ -172,14 +267,27 @@ export function findBestMatchingProduct(question, catalog, activeProductId = nul
     }
   }
 
-  if (best && bestScore >= 3) return best;
-
-  if (activeProductId) {
-    const activeMatch = safeCatalog.find((p) => p.id === String(activeProductId));
-    if (activeMatch) return activeMatch;
+  let selected = best && bestScore >= 3 ? best : null;
+  if (!selected && activeProductId) {
+    selected = safeCatalog.find((p) => p.id === String(activeProductId)) || null;
   }
+  if (!selected) {
+    selected = best || null;
+  }
+  if (!selected) return null;
 
-  return best || null;
+  const matchedVar = findMatchingVariation(question, selected);
+  if (!matchedVar) return selected;
+
+  const alreadyHasLabel = normalizeText(selected.title).includes(normalizeText(matchedVar.label));
+  return {
+    ...selected,
+    baseTitle: selected.title,
+    title: alreadyHasLabel ? selected.title : `${selected.title} — ${matchedVar.label}`,
+    wholesalePrice: matchedVar.wholesalePrice,
+    suggestedRetailPrice: matchedVar.suggestedRetailPrice,
+    matchedVariation: matchedVar
+  };
 }
 
 /**
@@ -310,8 +418,8 @@ export function buildProductProfitWithAdsBreakdown(
 
   const lines = [
     `Conta aberta para **${prod.title}** (${channel.name}):`,
-    `• Venda sugerida: ${formatMoneyBR(dre.salePrice)}`,
-    `• (-) Atacado fábrica: -${formatMoneyBR(dre.wholesaleCost)}`,
+    `• Preço sugerido: ${formatMoneyBR(dre.salePrice)}`,
+    `• (-) Seu preço: -${formatMoneyBR(dre.wholesaleCost)}`,
     `• (-) Taxas ${channel.badge} (comissão ${formatMoneyBR(dre.commissionAmount)}${dre.fixedFee > 0 ? ` + fixa ${formatMoneyBR(dre.fixedFee)}` : ''}${dre.shippingCost > 0 ? ` + frete ${formatMoneyBR(dre.shippingCost)}` : ''}): -${formatMoneyBR(dre.totalChannelFee)}`,
     `• (=) Lucro estimado sem Ads: ${formatMoneyBR(dre.netProfit)} (${dre.netMarginPct.toFixed(1)}%)`,
     '',
@@ -448,8 +556,8 @@ export function buildMediaKitListingCopy(product, { channelId = 'shopee_fge', is
 
   const priceLine =
     isAuthenticated && card.wholesalePrice !== null && card.estimatedNetProfit !== null
-      ? `• Preço sugerido (${channel.badge}): ${formatMoneyBR(card.suggestedRetailPrice)} | Seu atacado: ${formatMoneyBR(card.wholesalePrice)} | Margem est.: ${formatMoneyBR(card.estimatedNetProfit)} (${card.estimatedMarginPct}%)`
-      : `• Venda sugerida referência: ${card.suggestedRetailPrice ? formatMoneyBR(card.suggestedRetailPrice) : 'definir na calculadora'}`;
+      ? `• Preço sugerido (${channel.badge}): ${formatMoneyBR(card.suggestedRetailPrice)} | Seu preço: ${formatMoneyBR(card.wholesalePrice)} | Margem est.: ${formatMoneyBR(card.estimatedNetProfit)} (${card.estimatedMarginPct}%)`
+      : `• Preço sugerido referência: ${card.suggestedRetailPrice ? formatMoneyBR(card.suggestedRetailPrice) : 'definir na calculadora'}`;
 
   const text = [
     `Kit de Anúncio Pronto (${channel.name}):`,
@@ -1041,7 +1149,7 @@ export function runDeterministicLumenAgent({
       source: 'guardrail',
       answer:
         forbidden.reason === 'factory_internal_cost'
-          ? 'Não tenho acesso nem permissão para informar custos internos de fabricação da fábrica. Posso calcular seu lucro real com base no preço de atacado do catálogo.'
+          ? 'Essa informação operacional não é pública. Posso te mostrar o seu preço, o preço sugerido e simular o lucro líquido nos canais de venda.'
           : 'Por segurança e privacidade, cada afiliado só consulta os próprios pedidos e saldo. Não compartilho dados de outros parceiros.',
       cards: [],
       handoff
@@ -1162,7 +1270,7 @@ export function runDeterministicLumenAgent({
 
   // 4. Pergunta "Quanto ganho nesse na Shopee com Ads?" ou cálculo de lucro/Ads de um produto
   if (
-    /(quanto ganho|quanto lucro|simular|simulador|com ads|calcul.*lucro|lucro .*shopee|lucro .*mercado livre|lucro .*ml)/.test(q)
+    /(quanto ganho|quanto lucro|quanto sobra|quanto fica|simular|simulador|com ads|sem ads|calcul.*lucro|lucro .*shopee|lucro .*mercado livre|lucro .*ml|margem|preco .*shopee|valor .*shopee)/.test(q)
   ) {
     const matchedProd = findBestMatchingProduct(rawQ, catalog, activeProductId);
     if (matchedProd) {
@@ -1187,8 +1295,8 @@ export function runDeterministicLumenAgent({
         intent: 'profit_ads_login_or_price_missing',
         source: 'calculator',
         answer: !isAuthenticated
-          ? `Para ver o custo de atacado e a conta linha a linha de **${matchedProd.title}**, entre na sua conta de revendedor (cadastro grátis).`
-          : `O produto **${matchedProd.title}** ainda está sem preço de venda ou atacado cadastrado para simular com exatidão.`,
+          ? `Para ver o seu preço de revenda e a conta linha a linha de **${matchedProd.title}**, entre na sua conta de revendedor (cadastro grátis).`
+          : `O produto **${matchedProd.title}** ainda está sem preço sugerido ou seu preço cadastrado para simular com exatidão.`,
         cards: [breakdown.card],
         handoff: null
       };
@@ -1210,7 +1318,7 @@ export function runDeterministicLumenAgent({
   }
 
   // 5. Ranking: "Qual produto / nome / relógio lucra mais?"
-  if (/(lucra mais|mais lucrativo|maior lucro|maior margem|qual .* vende mais|top .* lucro|ranking)/.test(q)) {
+  if (/(lucra mais|mais lucrativ|maior lucro|maior margem|mais rentav|melhor margem|compensa mais|qual .* vende mais|top .* lucro|ranking)/.test(q)) {
     const keywordMatch = q.match(/qual\s+([a-z0-9çãõáéíóú]+)\s+(?:lucra|da mais lucro|tem maior)/i);
     const keyword =
       keywordMatch && !['produto', 'item', 'peca', 'peça', 'anuncio'].includes(normalizeText(keywordMatch[1]))
@@ -1237,9 +1345,9 @@ export function runDeterministicLumenAgent({
 
     const lines = rankedCards.map((c, idx) => {
       if (isAuthenticated && c.estimatedNetProfit !== null) {
-        return `${idx + 1}. **${c.title}** — Atacado ${formatMoneyBR(c.wholesalePrice)} | Sugerido ${formatMoneyBR(c.suggestedRetailPrice)} | Lucro est. ${c.channelBadge}: **${formatMoneyBR(c.estimatedNetProfit)}** (${c.estimatedMarginPct}%)`;
+        return `${idx + 1}. **${c.title}** — Seu preço ${formatMoneyBR(c.wholesalePrice)} | Preço sugerido ${formatMoneyBR(c.suggestedRetailPrice)} | Lucro est. ${c.channelBadge}: **${formatMoneyBR(c.estimatedNetProfit)}** (${c.estimatedMarginPct}%)`;
       }
-      return `${idx + 1}. **${c.title}** — Venda sugerida ${formatMoneyBR(c.suggestedRetailPrice)} (entre na conta para liberar o atacado e o lucro estimado)`;
+      return `${idx + 1}. **${c.title}** — Preço sugerido ${formatMoneyBR(c.suggestedRetailPrice)} (entre na conta para liberar o seu preço e o lucro estimado)`;
     });
 
     return {
@@ -1298,7 +1406,7 @@ export function runDeterministicLumenAgent({
   }
 
   // 9. Pergunta claramente fora do escopo da loja/vendas
-  if (/(futebol|receita de bolo|previsao do tempo|politica|política|bitcoin|cripto|namoro|loteria|mega-sena)/.test(q)) {
+  if (/(futebol|campeonato|receita de|como fazer bolo|como fazer pizza|previsao do tempo|clima hoje|politica|política|eleicao|presidente|bitcoin|cripto|namoro|loteria|mega-sena|horoscopo|signo|novela|filme|serie|musica|dieta|emagrecer|academia|codigo python|javascript|capital d[ao]|historia do brasil)/.test(q)) {
     const handoff = buildHumanHandoffPayload({
       question: rawQ,
       history,
@@ -1310,7 +1418,7 @@ export function runDeterministicLumenAgent({
       intent: 'out_of_scope',
       source: 'guardrail',
       answer:
-        'Eu ajudo apenas com vendas, lucros, catálogo e pedidos da SMD Drop, então não sei responder sobre esse assunto. Se precisar falar com a equipe da fábrica, use o botão abaixo.',
+        'Eu ajudo apenas com catálogo, preços, lucros e pedidos da SMD Drop, então não consigo responder sobre esse assunto. Se precisar falar com o atendimento, use o botão de WhatsApp abaixo.',
       cards: [],
       handoff
     };
@@ -1330,20 +1438,54 @@ export function buildLumenPromptWithCatalogContext({
   orders = [],
   walletBalance = null,
   isAuthenticated = false,
-  userName = 'Afiliado'
+  userName = 'Revendedor'
 } = {}) {
+  const detectedChannel = detectChannelFromQuestion(question, 'shopee_fge');
+  const matchedProd = findBestMatchingProduct(question, catalog);
   const topCatalog = rankMostProfitableProducts(catalog, {
-    channelId: 'shopee_fge',
+    channelId: detectedChannel,
     limit: 8,
     isAuthenticated
   });
 
-  const catalogLines = topCatalog
-    .map((c) => {
-      if (isAuthenticated && c.wholesalePrice !== null) {
-        return `- [ID:${c.id}] ${c.title} | Cat: ${c.category} | Atacado: ${formatMoneyBR(c.wholesalePrice)} | Sugerido: ${formatMoneyBR(c.suggestedRetailPrice)} | Lucro est. Shopee FGE: ${formatMoneyBR(c.estimatedNetProfit)} | Prazo: ${c.leadTimeDays}d`;
+  const combinedCards = [];
+  const seenIds = new Set();
+  if (matchedProd) {
+    const matchedCard = buildProductChatCard(matchedProd, { channelId: detectedChannel, isAuthenticated });
+    combinedCards.push({ card: matchedCard, sourceProd: matchedProd });
+    seenIds.add(matchedCard.id);
+  }
+  for (const c of topCatalog) {
+    if (!seenIds.has(c.id)) {
+      const sourceProd = (Array.isArray(catalog) ? catalog : []).find((p) => String(p.id) === String(c.id));
+      combinedCards.push({ card: c, sourceProd });
+      seenIds.add(c.id);
+    }
+  }
+
+  const catalogLines = combinedCards
+    .slice(0, 8)
+    .map(({ card: c, sourceProd }) => {
+      const vars = Array.isArray(sourceProd?.variations) ? sourceProd.variations : [];
+      const sizeSummaries = [];
+      const seenLabels = new Set();
+      for (const v of vars) {
+        const lbl = String(v?.detectedDim || v?.name || '').trim();
+        if (!lbl || seenLabels.has(lbl)) continue;
+        seenLabels.add(lbl);
+        const w = Number(v?.wholesalePrice ?? v?.wholesale_price ?? 0);
+        const r = Number(v?.price ?? v?.suggestedPrice ?? v?.suggested_retail_price ?? 0);
+        if (r > 0) {
+          sizeSummaries.push(isAuthenticated && w > 0 ? `${lbl}: Seu preço ${formatMoneyBR(w)} / Sugerido ${formatMoneyBR(r)}` : `${lbl}: Sugerido ${formatMoneyBR(r)}`);
+        }
+        if (sizeSummaries.length >= 6) break;
       }
-      return `- [ID:${c.id}] ${c.title} | Cat: ${c.category} | Sugerido: ${formatMoneyBR(c.suggestedRetailPrice)} | Prazo: ${c.leadTimeDays}d`;
+      const varSuffix = sizeSummaries.length > 0 ? ` | Tamanhos/Variações: ${sizeSummaries.join('; ')}` : '';
+
+      if (isAuthenticated && c.wholesalePrice !== null) {
+        return `- [ID:${c.id}] ${c.title} | Cat: ${c.category} | Seu preço: ${formatMoneyBR(c.wholesalePrice)} | Preço sugerido: ${formatMoneyBR(c.suggestedRetailPrice)} | Lucro est. ${c.channelBadge}: ${formatMoneyBR(c.estimatedNetProfit)} | Prazo: ${c.leadTimeDays}d${varSuffix}`;
+      }
+      return `- [ID:${c.id}] ${c.title} | Cat: ${c.category} | Preço sugerido: ${formatMoneyBR(c.suggestedRetailPrice)} | Prazo: ${c.leadTimeDays}d${varSuffix}`;
     })
     .join('\n');
 
@@ -1357,17 +1499,17 @@ export function buildLumenPromptWithCatalogContext({
     : 'Visitante não autenticado (não expor dados privados).';
 
   const systemPrompt = [
-    'Você é o Lumen, agente vendedor de IA oficial da plataforma SMD Drop.',
-    'Escopo único: ajudar o afiliado/revendedor a escolher produtos do catálogo real, entender lucro líquido e vender mais sem estoque.',
+    'Você é o Lumen, assistente de vendas do Portal do Revendedor da plataforma SMD Drop.',
+    'Escopo único: ajudar o revendedor a escolher produtos do catálogo real, entender seu lucro líquido e vender mais sem estoque.',
     'REGRAS DURAS INVIOLÁVEIS:',
-    '1. USE APENAS OS DADOS DO CATÁLOGO ABAIXO. Nunca invente produto, preço, prazo ou número.',
-    '2. NUNCA prometa ganho garantido; sempre finalize projeções financeiras com "Estimativa — resultado varia."',
-    '3. NUNCA revele custo interno de produção da fábrica nem dados de outros afiliados.',
-    '4. NUNCA altere preços, pedidos, saldo ou cadastros.',
-    '5. Se não souber ou estiver fora do escopo, diga claramente que não sabe e ofereça falar com a fábrica no WhatsApp/Telegram (não invente resposta).',
+    '1. USE APENAS OS NÚMEROS EXATOS DO CATÁLOGO ABAIXO. Nunca invente produto, faixa de preço (ex: "R$ 350-500"), prazo ou lucro.',
+    '2. Fale sempre como assistente do REVENDEDOR ("seu preço", "preço sugerido"). NUNCA trate o usuário como "dono da fábrica", e NUNCA cite "custo de fabricação", "estoque interno", "insumos" ou "produção interna".',
+    '3. NUNCA emita tags [[ACTION:...]] ou similares na resposta.',
+    '4. NUNCA prometa ganho garantido; sempre finalize projeções financeiras com "Estimativa — resultado varia."',
+    '5. Se a pergunta fugir do catálogo, vendas ou pedidos da SMD Drop, ou não tiver certeza com os dados abaixo, recuse educadamente sem mencionar operação interna da fábrica e encaminhe para o atendimento no WhatsApp.',
     '6. Responda curto, claro e em português.',
     '',
-    `Afiliado: ${userName} | ${ordersBlock}`,
+    `Revendedor: ${userName} | ${ordersBlock}`,
     '',
     'CATÁLOGO PUBLICADO REAL (AMOSTRA RELEVANTE):',
     catalogLines || 'Nenhum produto publicado encontrado.'
@@ -1384,6 +1526,6 @@ export function buildLumenPromptWithCatalogContext({
       ...normalizedHistory,
       { role: 'user', content: String(question || '').slice(0, 800) }
     ],
-    suggestedCards: topCatalog.slice(0, 2)
+    suggestedCards: combinedCards.slice(0, 2).map((entry) => entry.card)
   };
 }
