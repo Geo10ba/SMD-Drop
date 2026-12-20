@@ -55,23 +55,28 @@ function normalizeText(str) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[º°]/g, 'o')
+    .replace(/ª/g, 'a')
     .replace(/(\d+)\s+cm\b/g, '$1cm')
     .trim();
 }
 
 export function sanitizeLumenOutputText(text, { isFactoryAdminView = false } = {}) {
   let out = String(text || '')
-    .replace(/\[\[?ACTION:[^\]]*(?:\]\]|\]|$)/gi, '')
+    .replace(/\\?\[\\?\[?\s*ACTION:[^\]]*(?:\\?\]\\?\]|$)/gi, '')
+    .replace(/\bACTION:[A-Z0-9_:-]+/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
   if (!isFactoryAdminView && out) {
     out = out
       .replace(/custo\s+(?:de\s+)?(?:fabrica[cç][aã]o|produ[cç][aã]o|fabril|interno|atacado)/gi, 'seu preço')
-      .replace(/atacado\s+f[aá]brica/gi, 'seu preço')
-      .replace(/(?:dono\s+da\s+f[aá]brica|propriet[aá]rio\s+da\s+f[aá]brica|seu\s+chefe)/gi, 'revendedor')
-      .replace(/estoque\s+interno\s+(?:de\s+)?insumos?/gi, 'disponibilidade sob demanda')
-      .replace(/insumos?\s+(?:da\s+f[aá]brica|internos?)/gi, 'materiais do produto');
+      .replace(/atacado\s+(?:de\s+)?f[aá]brica/gi, 'seu preço')
+      .replace(/(?:dono\s+da\s+f[aá]brica|propriet[aá]rio\s+da\s+f[aá]brica|seu\s+chefe|\bfala,?\s*chefe\b|\bsim,?\s*chefe\b)/gi, 'revendedor')
+      .replace(/faturamento\s+(?:de\s+)?atacado(?:\s+em\s+esteira)?/gi, 'movimentação dos seus pedidos')
+      .replace(/esteira\s+(?:de\s+)?produ[cç][aã]o/gi, 'produção')
+      .replace(/estoque\s+(?:interno|de\s+insumos?)/gi, 'disponibilidade sob demanda')
+      .replace(/insumos?(?:\s+(?:da\s+f[aá]brica|internos?))?/gi, 'materiais do produto');
   }
 
   return out;
@@ -523,18 +528,42 @@ export function buildPostingCalendarByNiche(nicheId = 'bebe') {
   };
 }
 
+function sanitizeBlindShippingCopyLine(line) {
+  return String(line || '')
+    .replace(/\bSMD\s*Drop\b/gi, '')
+    .replace(/smddrop/gi, '')
+    .replace(/por que comprar na[^:!.\n]*/gi, '')
+    .replace(/\batacado\s+de\s+f[aá]brica\b/gi, 'acabamento profissional')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 /**
  * Fase 3: Gera pacote completo por marketplace a partir do Kit Mídia:
- * título SEO, descrição, preço sugerido, margem real, ordem de fotos e roteiro curto de vídeo.
+ * título SEO, descrição (100% etiqueta cega, sem citar fornecedor), preço sugerido, margem real, ordem de fotos e roteiro curto de vídeo.
  */
 export function buildMediaKitListingCopy(product, { channelId = 'shopee_fge', isAuthenticated = true } = {}) {
   const prod = sanitizePublicProductSummary(product);
   const channel = SALES_CHANNELS[channelId] || SALES_CHANNELS.shopee_fge;
   const maxTitleLen = channelId.startsWith('ml') ? 60 : 120;
   const seoTitle = prod.title.slice(0, maxTitleLen);
-  const descLines = prod.description
-    ? prod.description.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 4)
-    : [`${prod.title} fabricado sob demanda com corte a laser de alta precisão.`];
+
+  const rawLines = prod.description
+    ? prod.description.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    : [];
+  const filteredLines = rawLines
+    .filter((l) => !/(smd\s*drop|smddrop|por que comprar na|f[aá]brica|atacado|fornecedor|etiqueta cega|dropshipping|envie.*(?:arte|arquivo).*png|pdf|gravamos a 3d|5 dias [uú]teis|despacho em \d+\s*dias [uú]teis)/i.test(l))
+    .map(sanitizeBlindShippingCopyLine)
+    .filter((l) => l.length > 3)
+    .slice(0, 4);
+
+  const descLines =
+    filteredLines.length > 0
+      ? filteredLines
+      : [
+          `${prod.title} produzido sob demanda com corte a laser de alta precisão e ótimo acabamento.`,
+          `Embalagem reforçada para chegar em perfeitas condições ao comprador final.`
+        ];
 
   const card = buildProductChatCard(prod, { channelId, isAuthenticated });
   const photoCount = prod.images.length;
@@ -563,9 +592,9 @@ export function buildMediaKitListingCopy(product, { channelId = 'shopee_fge', is
     `Kit de Anúncio Pronto (${channel.name}):`,
     `• Título SEO (${seoTitle.length}/${maxTitleLen} chars): ${seoTitle}`,
     priceLine,
-    `• Categoria: ${prod.category} | NCM: ${prod.ncm} | Prazo fábrica: ${prod.leadTimeDays} dia(s)`,
+    `• Categoria: ${prod.category} | NCM: ${prod.ncm} | Prazo na ficha do produto: ${prod.leadTimeDays} dia(s)`,
     '',
-    'Descrição pronta para copiar:',
+    'Descrição pronta para copiar (100% livre de marca de fornecedor):',
     ...descLines.map((l) => `  ${l}`),
     '',
     'Sugestão de capa e ordem das fotos:',
@@ -583,21 +612,21 @@ export function buildMediaKitListingCopy(product, { channelId = 'shopee_fge', is
 }
 
 /**
- * FAQ em cache da fábrica (0 tokens de LLM) + Guia do 1º pedido (Fase 2).
+ * FAQ em cache da plataforma (0 tokens de LLM) + Guia do 1º pedido (Fase 2).
  */
 export function matchFactoryFaq(question) {
   const q = normalizeText(question);
   if (!q) return null;
 
-  if (/(primeiro pedido|1o pedido|como pedir|passo a passo.*pedido|como comprar na fabrica|como compro)/.test(q)) {
+  if (/(primeiro pedido|1o pedido|como pedir|como faco .* pedido|como fazer .* pedido|passo a passo.*pedido|como comprar|como comeco a vender|como funciona .* pedido)/.test(q)) {
     return {
       intent: 'faq_first_order',
       answer: [
-        'Passo a passo do seu 1º pedido na SMD Drop:',
+        'Passo a passo do seu 1º pedido como revendedor:',
         '1. Escolha o produto no catálogo e confira no botão **Lucro** o preço ideal para Shopee/ML.',
         '2. Abra o **Kit Mídia** para baixar as fotos HD e copie o título/descrição para anunciar na sua loja.',
-        '3. Quando vender, clique em **Comprar** no produto, anexe a etiqueta PDF/ZPL do marketplace (ou preencha Envio Direto).',
-        '4. Pague via Carteira Pré-Paga, PIX Fábrica ou PIX Mercado Pago e acompanhe em **Pedidos / Rastreio** (produção em 24h a 72h).'
+        '3. Quando vender 1 unidade ao seu cliente, clique em **Comprar** no produto, anexe a etiqueta PDF/ZPL do marketplace (ou preencha Envio Direto).',
+        '4. Pague o **seu preço** via Carteira Pré-Paga, PIX Direto ou PIX Mercado Pago e acompanhe em **Pedidos / Rastreio** (despacho em 24h ou conforme o prazo informado na ficha do produto).'
       ].join('\n')
     };
   }
@@ -606,10 +635,10 @@ export function matchFactoryFaq(question) {
     return {
       intent: 'faq_how_it_works',
       answer: [
-        'Na SMD Drop você vende sem estoque com **Envio Cego Neutro**:',
+        'Você vende sem estoque com **Envio Cego Neutro**:',
         '• Você anuncia usando as fotos e textos do Kit Mídia no Mercado Livre, Shopee, Amazon ou WhatsApp.',
-        '• Após vender, paga só o atacado de fábrica + etiqueta/frete.',
-        '• A fábrica produz em **24h a 72h úteis**, embala em caixa neutra sem marca nossa e despacha direto para seu cliente final.'
+        '• Após vender, paga apenas o **seu preço** + etiqueta/frete.',
+        '• O pedido tem **despacho em 24h** (ou conforme prazo na ficha do produto), em embalagem neutra sem marca de fornecedor, direto para o seu cliente final.'
       ].join('\n')
     };
   }
@@ -618,21 +647,21 @@ export function matchFactoryFaq(question) {
     return {
       intent: 'faq_payment',
       answer: [
-        'Formas de pagamento na SMD Drop:',
-        '• **Carteira Pré-Paga (0% taxa)**: recarregue via PIX e aproveite baixa instantânea nos pedidos.',
-        '• **PIX Fábrica (0% taxa)**: pagamento direto por pedido na finalização.',
-        '• **PIX Mercado Pago (+5%)**: compensação automática em segundos com aprovação na esteira.'
+        'Formas de pagamento disponíveis:',
+        '• **Carteira Pré-Paga (0% taxa)**: recarregue via PIX e aproveite compensação instantânea nos pedidos.',
+        '• **PIX Direto (0% taxa)**: pagamento por pedido na finalização.',
+        '• **PIX Mercado Pago (+5%)**: compensação automática em segundos.'
       ].join('\n')
     };
   }
 
-  if (/(prazo|demora|entrega|rastreio|rastrear|producao|produção|despacho)/.test(q)) {
+  if (/(prazo|demora|entrega|rastreio|rastrear|despacho)/.test(q)) {
     return {
       intent: 'faq_shipping_tracking',
       answer: [
         'Prazo e rastreamento de pedidos:',
-        '• Produção sob demanda em **24h a 72h úteis** após pagamento confirmado (varia conforme o item).',
-        '• Para consultar qualquer código `ORD-...` ou rastreio sem expor dados do comprador, use o botão **Rastrear Pedido** no topo da página ou informe seu código aqui se estiver logado.'
+        '• **Despacho em 24h** após pagamento confirmado (ou conforme o prazo específico informado na ficha do produto).',
+        '• Para consultar qualquer código `ORD-...` ou rastreio sem expor dados do comprador, use o botão **Rastrear Pedido** no topo da página ou informe o número do pedido aqui.'
       ].join('\n')
     };
   }
@@ -791,8 +820,9 @@ export function buildProactiveAffiliateAlerts({
 export function analyzeAffiliatePerformance({
   orders = [],
   catalog = [],
+  question = '',
   channelId = 'shopee_fge',
-  cpc = DEFAULT_ADS_CPC,
+  cpc = null,
   conversionPct = DEFAULT_ADS_CONVERSION_PCT,
   nowMs = Date.now()
 } = {}) {
@@ -833,12 +863,37 @@ export function analyzeAffiliatePerformance({
 
   const topSelling = Array.from(soldByProduct.values()).sort((a, b) => b.qty - a.qty);
   const channel = SALES_CHANNELS[channelId] || SALES_CHANNELS.shopee_fge;
-  const cpcVal = Math.max(0, Number(cpc) || DEFAULT_ADS_CPC);
+  const hasExplicitCpc = cpc !== null && cpc !== undefined && !Number.isNaN(Number(cpc));
+  const matchedFromQuestion = question ? findBestMatchingProduct(question, safeCatalog) : null;
+
+  // Sem vendas reais E sem CPC informado: não inventar faturamento, nem custo de Ads, nem promessa inflada
+  if (targetOrders.length === 0 && !hasExplicitCpc) {
+    return {
+      answer: [
+        'Você ainda não possui histórico de vendas, pedidos ou campanhas de Ads registrados nesta conta.',
+        '• Como não há dados reais de pedidos ou cliques, não vou presumir gastos com Ads nem faturamento.',
+        '• Para simular os números oficiais antes de anunciar, pergunte informando o produto e o canal (ex.: *"Quanto ganho no Nome 50cm na Shopee com Ads?"*) ou informe seu CPC atual.'
+      ].join('\n'),
+      metrics: {
+        ordersCount: 0,
+        monthWholesale: 0,
+        monthRevenue: 0,
+        estimatedMonthProfit: 0,
+        topSelling: [],
+        maxCpcAllowed: null,
+        cpcAboveLimit: false
+      },
+      cards: matchedFromQuestion ? [buildProductChatCard(matchedFromQuestion, { channelId, isAuthenticated: true })] : []
+    };
+  }
+
+  const cpcVal = Math.max(0, hasExplicitCpc ? Number(cpc) : DEFAULT_ADS_CPC);
   const convVal = Math.max(0.1, Number(conversionPct) || DEFAULT_ADS_CONVERSION_PCT);
 
-  // Avalia produtos do catálogo ou mais vendidos contra CPC máximo
+  // Avalia produto citado ou mais vendido contra CPC máximo
   const rankedCatalog = rankMostProfitableProducts(safeCatalog, { channelId, limit: 3, isAuthenticated: true });
   const focusProd =
+    matchedFromQuestion ||
     (topSelling[0] && safeCatalog.find((p) => normalizeText(p.title) === normalizeText(topSelling[0].title))) ||
     (rankedCatalog[0] ? safeCatalog.find((p) => p.id === rankedCatalog[0].id) : null);
 
@@ -864,11 +919,11 @@ export function analyzeAffiliatePerformance({
     if (cpcVal > maxCpcAllowed) {
       adsAlertText = `Alerta de Ads: com CPC de ${formatMoneyBR(cpcVal)} (${convVal}% conv.), seu Ads custa ${formatMoneyBR(adsSim.adsCostPerOrder)}/pedido e ultrapassa o CPC máximo recomendado de ${formatMoneyBR(maxCpcAllowed)} em ${focusProd.title} (sobram só ${formatMoneyBR(adsSim.netProfitWithAds)}).`;
     } else {
-      adsAlertText = `Ads sob controle em ${focusProd.title}: CPC atual ${formatMoneyBR(cpcVal)} está dentro do máximo recomendado de ${formatMoneyBR(maxCpcAllowed)} (${formatMoneyBR(adsSim.netProfitWithAds)} livres estimados/pedido).`;
+      adsAlertText = `Ads sob controle em ${focusProd.title}: CPC ${formatMoneyBR(cpcVal)} está dentro do máximo recomendado de ${formatMoneyBR(maxCpcAllowed)} (${formatMoneyBR(adsSim.netProfitWithAds)} livres estimados/pedido).`;
     }
   }
 
-  if (rankedCatalog[0] && focusProd && rankedCatalog[0].id !== focusProd.id) {
+  if (rankedCatalog[0] && focusProd && rankedCatalog[0].id !== focusProd.id && targetOrders.length > 0) {
     suggestedSwap = rankedCatalog[0];
   }
 
@@ -881,13 +936,13 @@ export function analyzeAffiliatePerformance({
 
   const lines = [
     `Análise dos seus números (${monthOrders.length > 0 ? 'mês atual' : 'total da conta'}):`,
-    `• Pedidos contabilizados: ${targetOrders.length} | Custo atacado pago: ${formatMoneyBR(monthWholesale)}${monthRevenue > 0 ? ` | Venda est.: ${formatMoneyBR(monthRevenue)} | Lucro est. após canal: ${formatMoneyBR(channelEstimate)}` : ''}`,
+    `• Pedidos contabilizados: ${targetOrders.length} | Seu preço total nos pedidos: ${formatMoneyBR(monthWholesale)}${monthRevenue > 0 ? ` | Venda est.: ${formatMoneyBR(monthRevenue)} | Lucro est. após canal: ${formatMoneyBR(channelEstimate)}` : ''}`,
     topSelling.length > 0
       ? `• Item que mais girou: ${topSelling[0].title} (${topSelling[0].qty} un.)`
-      : '• Você ainda não possui histórico de vendas — use os itens de maior lucro no catálogo para sua primeira campanha.',
+      : '• Você ainda não possui vendas fechadas neste período.',
     adsAlertText || '• Para avaliar seu CPC de Ads, informe o produto e quanto está pagando por clique.',
     suggestedSwap
-      ? `• Sugestão de troca com margem maior: **${suggestedSwap.title}** (Atacado ${formatMoneyBR(suggestedSwap.wholesalePrice)} -> Sugerido ${formatMoneyBR(suggestedSwap.suggestedRetailPrice)}, lucro est. ${formatMoneyBR(suggestedSwap.estimatedNetProfit)} na ${suggestedSwap.channelBadge}).`
+      ? `• Sugestão de troca com margem maior: **${suggestedSwap.title}** (Seu preço ${formatMoneyBR(suggestedSwap.wholesalePrice)} -> Preço sugerido ${formatMoneyBR(suggestedSwap.suggestedRetailPrice)}, lucro est. ${formatMoneyBR(suggestedSwap.estimatedNetProfit)} na ${suggestedSwap.channelBadge}).`
       : '',
     '',
     ESTIMATE_DISCLAIMER
@@ -904,7 +959,7 @@ export function analyzeAffiliatePerformance({
       maxCpcAllowed,
       cpcAboveLimit: maxCpcAllowed !== null ? cpcVal > maxCpcAllowed : false
     },
-    cards: suggestedSwap ? [suggestedSwap] : (rankedCatalog.slice(0, 2))
+    cards: suggestedSwap ? [suggestedSwap] : (focusProd ? [buildProductChatCard(focusProd, { channelId, isAuthenticated: true })] : rankedCatalog.slice(0, 2))
   };
 }
 
@@ -1175,14 +1230,17 @@ export function runDeterministicLumenAgent({
     };
   }
 
-  // 3. Consulta aos próprios pedidos / carteira (exige autenticação)
-  if (/(meu pedido|meus pedidos|status do pedido|minha carteira|meu saldo|saldo na carteira)/.test(q)) {
+  // 3. Consulta aos próprios pedidos / carteira (exige autenticação, sem confundir com guia do 1º pedido)
+  if (
+    !/(primeiro pedido|1o pedido|como faco .* pedido|como fazer .* pedido|passo a passo.*pedido)/.test(q) &&
+    /(qual .*status|status.*pedido|onde.*pedido|como.*pedido|rastrear.*pedido|acompanhar.*pedido|meu pedido|meus pedidos|minha carteira|meu saldo|saldo na carteira)/.test(q)
+  ) {
     if (!isAuthenticated) {
       return {
         handled: true,
         intent: 'auth_required_orders',
         source: 'guardrail',
-        answer: 'Para consultar seus pedidos ou saldo da carteira com segurança, faça login na sua conta de revendedor primeiro.',
+        answer: 'Para consultar o status do pedido ou saldo da carteira, informe o número do pedido (ex.: `ORD-12345`) ou entre na sua conta de revendedor e acesse **Pedidos / Rastreio**.',
         cards: [],
         handoff: null
       };
@@ -1190,13 +1248,38 @@ export function runDeterministicLumenAgent({
 
     const safeOrders = Array.isArray(orders) ? orders : [];
     const balLine = `Seu saldo atual na carteira pré-paga é ${formatMoneyBR(walletBalance || 0)}.`;
+    const ordCodeMatch = rawQ.match(/\b(ORD[-_A-Z0-9]+)\b/i) || rawQ.match(/#([A-Z0-9-]{3,})/i);
+
+    if (ordCodeMatch) {
+      const targetCode = String(ordCodeMatch[1] || '').toUpperCase();
+      const matchedOrd = safeOrders.find((o) => String(o.id || '').toUpperCase() === targetCode);
+      if (matchedOrd) {
+        return {
+          handled: true,
+          intent: 'affiliate_orders_wallet',
+          source: 'database',
+          answer: `${balLine}\n\nPedido **#${matchedOrd.id}**: ${formatOrderStatusSimple(matchedOrd.status)} (${formatMoneyBR(matchedOrd.wholesaleTotal || matchedOrd.total || 0)})${matchedOrd.trackingCode ? ` — Rastreio ${matchedOrd.trackingCode}` : ''}.`,
+          cards: [],
+          handoff: null
+        };
+      }
+      return {
+        handled: true,
+        intent: 'affiliate_orders_wallet',
+        source: 'database',
+        answer: `${balLine}\n\nNão encontrei o pedido **#${targetCode}** nesta conta. Confira o código ou acesse **Pedidos / Rastreio** para ver todos os seus envios.`,
+        cards: [],
+        handoff: null
+      };
+    }
+
     const ordSummary =
       safeOrders.length > 0
-        ? safeOrders
+        ? `${safeOrders
             .slice(0, 3)
             .map((o) => `• #${o.id}: ${formatOrderStatusSimple(o.status)} (${formatMoneyBR(o.wholesaleTotal || o.total || 0)})${o.trackingCode ? ` — Rastreio ${o.trackingCode}` : ''}`)
-            .join('\n')
-        : 'Você ainda não tem pedidos registrados na sua conta.';
+            .join('\n')}\n\nSe quiser checar outro pedido específico, me informe o número (ex.: \`ORD-12345\`).`
+        : 'Você ainda não tem pedidos registrados nesta conta. Se quiser consultar um pedido específico, me informe o número do pedido (ex.: `ORD-12345`) ou acesse **Rastrear Pedido**.';
 
     return {
       handled: true,
@@ -1209,7 +1292,7 @@ export function runDeterministicLumenAgent({
   }
 
   // 3B. Fase 4: Analista de vendas do mês e alerta de CPC Ads comendo lucro (exige autenticação)
-  if (/(minhas vendas|lucro do mes|lucro do mês|o que vendeu|o que travou|analise.*vendas|análise.*vendas|ads comendo|cpc acima|cpc maximo|cpc máximo|troca de produto|trocar produto)/.test(q)) {
+  if (/(minhas vendas|como estao .*vendas|como estão .*vendas|lucro do mes|lucro do mês|o que vendeu|o que travou|analise.*vendas|análise.*vendas|ads comendo|comendo .*lucro|meu ads|como esta.*ads|quanto posso gastar.*ads|cpc acima|cpc maximo|cpc máximo|troca de produto|trocar produto)/.test(q)) {
     if (!isAuthenticated) {
       return {
         handled: true,
@@ -1226,6 +1309,7 @@ export function runDeterministicLumenAgent({
     const perf = analyzeAffiliatePerformance({
       orders,
       catalog,
+      question: rawQ,
       channelId: detectChannelFromQuestion(rawQ, 'shopee_fge'),
       cpc: parsedCpc,
       conversionPct: adsOptions?.conversionPct
@@ -1361,7 +1445,7 @@ export function runDeterministicLumenAgent({
   }
 
   // 6. Fase 3: Legenda, ordem de fotos e roteiro de vídeo a partir do Kit Mídia
-  if (/(legenda|copy|texto de anuncio|texto do anuncio|titulo seo|kit midia|roteiro de video|roteiro de vídeo|ordem das fotos|foto de capa)/.test(q)) {
+  if (/(legenda|copy|texto de anuncio|texto do anuncio|crie um anuncio|criar anuncio|fazer anuncio|fazer um anuncio|anuncio para|titulo seo|kit midia|roteiro de video|roteiro de vídeo|ordem das fotos|foto de capa|descricao pronta)/.test(q)) {
     const matchedProd = findBestMatchingProduct(rawQ, catalog, activeProductId);
     if (matchedProd) {
       const copyRes = buildMediaKitListingCopy(matchedProd, { channelId, isAuthenticated });

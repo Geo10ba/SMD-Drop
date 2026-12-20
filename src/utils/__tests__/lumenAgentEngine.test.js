@@ -393,4 +393,83 @@ describe('lumenAgentEngine - Agente de IA Vendedor (Fases 1 e 2)', () => {
     // Garantia dura: insight apenas sugere, nunca altera wholesalePrice do objeto original
     expect(tightProduct.wholesalePrice).toBe(48.00);
   });
+
+  it('Fases 2-5: status pede número do pedido, 1º pedido sem insumos, legenda 50cm etiqueta cega, Ads sem dados e remoção de tags', () => {
+    // Fase 2 - Status sem pedidos registrados pede número do pedido e não vaza jargão fabril
+    const statusEmpty = runDeterministicLumenAgent({
+      question: 'Qual o status do meu pedido?',
+      catalog: MOCK_CATALOG,
+      orders: [],
+      isAuthenticated: true
+    });
+    expect(statusEmpty.intent).toBe('affiliate_orders_wallet');
+    expect(statusEmpty.answer).toContain('número do pedido');
+    expect(statusEmpty.answer.toLowerCase()).not.toContain('chefe');
+    expect(statusEmpty.answer.toLowerCase()).not.toContain('esteira');
+
+    // Fase 2 - Primeiro pedido consistente com despacho 24h e sem inventar lote/insumos
+    const firstOrderRes = runDeterministicLumenAgent({
+      question: 'Como fazer meu 1º pedido?',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+    expect(firstOrderRes.intent).toBe('faq_first_order');
+    expect(firstOrderRes.answer.toLowerCase()).toContain('despacho em 24h');
+    expect(firstOrderRes.answer.toLowerCase()).not.toContain('insumo');
+    expect(firstOrderRes.answer.toLowerCase()).not.toContain('troféu');
+    expect(firstOrderRes.answer).not.toContain('[[ACTION:');
+
+    // Fase 3 - Legenda do Nome 50cm usa variação exata (39,49 / 89,99) e remove marca do fornecedor (etiqueta cega)
+    const leakyCatalog = [
+      {
+        id: 'prod-nome-leaky',
+        title: 'Nome Personalizado em MDF 3D',
+        category: 'Decoração & Nomes',
+        pricingType: 'fixed',
+        wholesalePrice: 29.49,
+        suggestedRetailPrice: 65.99,
+        leadTimeDays: 1,
+        status: 'approved',
+        description:
+          'Envie arte PNG/PDF no chat. Gravamos a 3D em 5 dias úteis.\nPOR QUE COMPRAR NA SMD Drop?\nAcabamento delicado para quarto infantil.',
+        variations: [
+          { name: '30cm', detectedDim: '30cm', wholesalePrice: 29.49, price: 65.99 },
+          { name: '50cm', detectedDim: '50cm', wholesalePrice: 39.49, price: 89.99 }
+        ]
+      }
+    ];
+    const copyRes = runDeterministicLumenAgent({
+      question: 'Crie uma legenda e título SEO para o Nome 50cm na Shopee',
+      catalog: leakyCatalog,
+      isAuthenticated: true
+    });
+    expect(copyRes.intent).toBe('mediakit_copy');
+    expect(copyRes.answer).toContain('39,49');
+    expect(copyRes.answer).toContain('89,99');
+    expect(copyRes.answer).not.toContain('29,49');
+    expect(copyRes.answer).not.toContain('SMD Drop');
+    expect(copyRes.answer.toLowerCase()).not.toContain('envie arte png/pdf');
+    expect(copyRes.answer.toLowerCase()).not.toContain('5 dias úteis');
+
+    // Fase 4 - Sem histórico de vendas/Ads, nunca inventa lucro ou orçamento inflado
+    const adsEmpty = runDeterministicLumenAgent({
+      question: 'Como está meu Ads e quanto posso gastar?',
+      catalog: leakyCatalog,
+      orders: [],
+      isAuthenticated: true
+    });
+    expect(adsEmpty.intent).toBe('affiliate_performance_analysis');
+    expect(adsEmpty.answer.toLowerCase()).toContain('ainda não possui histórico');
+    expect(adsEmpty.answer).not.toContain('129');
+    expect(adsEmpty.answer).not.toContain('86,35');
+
+    // Fase 5 - Remove até tags escapadas/corrompidas e jargão de fábrica
+    const dirty = sanitizeLumenOutputText(
+      'Fala, chefe! Esteira com gargalo.\n\\[\\[ACTION:UPDATEORDERSTATUS:12345:in_production:Iniciar\\]\\]\n[[ACTION:ADDTOCART:1:Teste:1]]',
+      { isFactoryAdminView: false }
+    );
+    expect(dirty).not.toContain('ACTION');
+    expect(dirty).not.toContain('UPDATEORDERSTATUS');
+    expect(dirty.toLowerCase()).not.toContain('chefe');
+  });
 });

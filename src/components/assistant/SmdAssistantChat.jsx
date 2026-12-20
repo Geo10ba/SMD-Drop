@@ -31,7 +31,14 @@ function loadMemory() {
   try {
     const raw = localStorage.getItem(MEMORY_KEY);
     if (!raw) return null;
-    if (raw.includes("VIP Gold") || raw.includes("100% de desconto")) {
+    if (
+      raw.includes("VIP Gold") ||
+      raw.includes("100% de desconto") ||
+      raw.includes("[[ACTION:") ||
+      raw.includes("ACTION:") ||
+      raw.includes("dono da fábrica") ||
+      raw.includes("custo de fabricação")
+    ) {
       localStorage.removeItem(MEMORY_KEY);
       return null;
     }
@@ -44,6 +51,68 @@ function loadMemory() {
   } catch {
     return null;
   }
+}
+
+/**
+ * Renderiza Markdown básico (**negrito**, *itálico*, `código`, ### títulos) em JSX seguro.
+ */
+function renderInlineMarkdown(line, keyPrefix) {
+  const parts = [];
+  const rx = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match;
+  let idx = 0;
+
+  while ((match = rx.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(line.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      parts.push(<strong key={`${keyPrefix}-b-${idx}`} className="font-bold text-white">{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      parts.push(<em key={`${keyPrefix}-i-${idx}`} className="italic text-slate-200">{token.slice(1, -1)}</em>);
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      parts.push(
+        <code key={`${keyPrefix}-c-${idx}`} className="px-1 py-0.5 rounded bg-slate-900/90 border border-slate-700 font-mono text-[10px] text-amber-300">
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    lastIndex = rx.lastIndex;
+    idx += 1;
+  }
+
+  if (lastIndex < line.length) {
+    parts.push(line.slice(lastIndex));
+  }
+  return parts.length > 0 ? parts : line;
+}
+
+function renderFormattedChatText(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  return (
+    <div className="space-y-1">
+      {lines.map((rawLine, lineIdx) => {
+        if (!rawLine.trim()) {
+          return <div key={`sp-${lineIdx}`} className="h-1" />;
+        }
+        const headingMatch = rawLine.match(/^#{1,6}\s+(.*)$/);
+        if (headingMatch) {
+          return (
+            <p key={`hd-${lineIdx}`} className="font-bold text-amber-200 text-xs pt-0.5">
+              {renderInlineMarkdown(headingMatch[1], `h-${lineIdx}`)}
+            </p>
+          );
+        }
+        return (
+          <p key={`ln-${lineIdx}`} className="leading-relaxed break-words">
+            {renderInlineMarkdown(rawLine, `l-${lineIdx}`)}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 function saveMemory(messages, userName) {
@@ -305,7 +374,7 @@ export function SmdAssistantChat() {
     } else if (action.type === 'FACTORY_BRIEFING') {
       const metrics = buildFactoryBriefingMetrics({ orders, materials, products });
       const briefing = generateFactoryBriefingText(metrics, currentUser?.name || 'Geovan');
-      setMessages((prev) => [...prev, { role: 'assistant', content: briefing }]);
+      setMessages((prev) => [...prev, { role: 'assistant', content: briefing, allowActions: true }]);
       playChime('action');
     } else if (action.type === 'SEND_TELEGRAM_BRIEFING') {
       const metrics = buildFactoryBriefingMetrics({ orders, materials, products });
@@ -680,6 +749,27 @@ export function SmdAssistantChat() {
         }
       }
 
+      if (isFactoryAdminView && /(briefing|resumo matinal|resumo da fabrica|resumo da fábrica|gargalo|esteira|insumo|status de estoque|expedi[cç][aã]o|rascunho|parados)/i.test(text)) {
+        const metrics = buildFactoryBriefingMetrics({ orders, materials, products });
+        const draftCount = (products || []).filter((p) => p.status === 'rascunho' || p.status === 'draft').length;
+        const publishedCount = (products || []).filter((p) => p.status === 'approved' || p.status === 'ativo').length;
+        const briefing = `${generateFactoryBriefingText(metrics, currentUser?.name || 'Geovan').replace(/\n*\[\[ACTION:[^\]]+\]\]/g, '').trim()}\n• Publicados: ${publishedCount} | Rascunhos: ${draftCount}`;
+        const nextMessages = [
+          ...messages,
+          userMessage,
+          {
+            role: "assistant",
+            content: `${briefing}\n[[ACTION:SEND_TELEGRAM_BRIEFING:Disparar Resumo no Telegram]]`,
+            allowActions: true
+          }
+        ];
+        setMessages(nextMessages);
+        saveMemory(nextMessages, currentUser?.name || "Admin Fábrica");
+        setEmotion("happy");
+        setTimeout(() => setEmotion("normal"), 3000);
+        return;
+      }
+
       const toolMap = {
         geral: "suporte-sistema",
         anuncio: "persona-anuncio",
@@ -906,8 +996,8 @@ export function SmdAssistantChat() {
             </div>
 
             {spotlightResult && (
-              <div className="p-4 max-h-72 overflow-y-auto bg-slate-950/50">
-                <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-wrap">{spotlightResult}</p>
+              <div className="p-4 max-h-72 overflow-y-auto bg-slate-950/50 text-xs text-slate-200">
+                {renderFormattedChatText(sanitizeLumenOutputText(spotlightResult, { isFactoryAdminView: viewMode === "factory" && (currentUser?.role === "admin" || currentUser?.email?.toLowerCase() === "geovancalado@gmail.com") }))}
               </div>
             )}
 
@@ -1133,9 +1223,15 @@ export function SmdAssistantChat() {
                   {messages.map((m, idx) => {
                     const isAdminRole = currentUser?.role === "admin" || currentUser?.email?.toLowerCase() === "geovancalado@gmail.com";
                     const isFactoryView = viewMode === "factory" && isAdminRole;
-                    const parsed = m.role === "assistant"
-                      ? parseLumenActions(sanitizeLumenOutputText(m.content, { isFactoryAdminView: isFactoryView }))
+                    const trustedParsed = m.role === "assistant" && m.allowActions
+                      ? parseLumenActions(m.content)
                       : { cleanText: m.content, actions: [] };
+                    const parsed = {
+                      cleanText: m.role === "assistant"
+                        ? sanitizeLumenOutputText(trustedParsed.cleanText, { isFactoryAdminView: isFactoryView })
+                        : m.content,
+                      actions: m.allowActions ? trustedParsed.actions : []
+                    };
                     return (
                       <div key={idx} className={`flex gap-2.5 ${m.role === "user" ? "flex-row-reverse" : "flex-row"}`}>
                         <div
@@ -1149,13 +1245,13 @@ export function SmdAssistantChat() {
                         </div>
                         <div className="flex flex-col gap-1 max-w-[82%]">
                           <div
-                            className={`p-2.5 rounded-xl text-xs leading-relaxed whitespace-pre-wrap shadow-sm ${
+                            className={`p-2.5 rounded-xl text-xs leading-relaxed shadow-sm ${
                               m.role === "user"
-                                ? "bg-purple-600 text-white rounded-tr-none font-medium"
+                                ? "bg-purple-600 text-white rounded-tr-none font-medium whitespace-pre-wrap"
                                 : "bg-slate-800/90 border border-slate-700/80 text-slate-100 rounded-tl-none"
                             }`}
                           >
-                            {parsed.cleanText}
+                            {m.role === "assistant" ? renderFormattedChatText(parsed.cleanText) : parsed.cleanText}
                           </div>
 
                           {/* Product Cards Reais retornados pelo /api/lumen */}

@@ -9,7 +9,8 @@ import { getAuthHeaders } from "./supabase";
 export function cleanSocialText(text) {
   if (!text) return "";
   return text
-    .replace(/\[\[?ACTION:[^\]]*(?:\]\]|\]|$)/gi, "")
+    .replace(/\\?\[\\?\[?\s*ACTION:[^\]]*(?:\\?\]\\?\]|$)/gi, "")
+    .replace(/\bACTION:[A-Z0-9_:-]+/gi, "")
     .replace(/\*\*\*(.*?)\*\*\*/g, "$1")
     .replace(/\*\*(.*?)\*\*/g, "$1")
     .replace(/\*(.*?)\*/g, "$1")
@@ -23,12 +24,13 @@ export function cleanSocialText(text) {
 
 const SYSTEM_PROMPTS = {
   "suporte-sistema":
-    "Você é o Lumen, colega especialista, mentor de vendas e copiloto inteligente da equipe SMD Drop para revendedores e lojistas de dropshipping!\n" +
-    "Sua missão é conversar de forma 100% HUMANA, empática, altamente inteligente, prática e focada no SUCESSO E LUCRO do revendedor.\n\n" +
+    "Você é o Lumen, assistente oficial da plataforma SMD Drop.\n" +
+    "Sua missão é conversar de forma humana, clara, objetiva e sem inventar dados.\n\n" +
     "👑 PERFIL DO USUÁRIO & REGRAS DE CONDUTA:\n" +
-    "- SE FOR O ADMINISTRADOR / DONO DA FÁBRICA (Geovan Calado): Você é o copiloto dele na gestão fabril. Trate-o como o DONO DA FÁBRICA / CHEFE. Ajude na gestão de pedidos, estoque, expedição e catálogo. NUNCA fale em 'nível VIP', 'VIP Gold' ou 'desconto de revendedor' para ele!\n" +
-    "- SE FOR REVENDEDOR: Trate-o como parceiro lojista que vende sem estoque e compra a preço de atacado de fábrica.\n" +
-    "- REGRA ANTI-ALUCINAÇÃO: A SMD Drop NÃO TEM programa chamado 'VIP Gold' nem dá '100% de desconto'. Todos compram pelo preço de atacado fixo cadastrado. NUNCA invente categorias de desconto ou níveis VIP fictícios.\n\n" +
+    "- SE o contexto abaixo indicar explicitamente 'Modo da Aplicação: Painel do Fabricante', trate o usuário como administrador na gestão fabril. Caso contrário (Portal do Revendedor), trate SEMPRE como revendedor/lojista ('seu preço', 'preço sugerido', 'seu lucro'), e NUNCA diga 'chefe', 'dono da fábrica', 'custo de fabricação', 'insumos' ou 'esteira'.\n" +
+    "- REGRA ANTI-ALUCINAÇÃO: NUNCA invente números de pedidos (como #12345), valores de vendas, verbas de Ads (como 'pode gastar R$ 50'), prazos não cadastrados ou níveis VIP fictícios. Use apenas dados reais do contexto.\n" +
+    "- ETIQUETA CEGA: Ao gerar textos ou legendas para cliente final do revendedor, NUNCA cite 'SMD Drop', 'fábrica', 'atacado' ou 'fornecedor'.\n" +
+    "- NUNCA inclua tags [[ACTION:...]] ou similares em nenhuma resposta.\n\n" +
     "🧠 CONSCIÊNCIA EM TEMPO REAL DA PLATAFORMA & DADOS AO VIVO:\n" +
     "- Você sabe a tela exata onde o usuário está navegando (consulte a seção '📍 LOCALIZAÇÃO ATUAL DO USUÁRIO NA TELA' no contexto abaixo).\n" +
     "- Se o usuário tiver um produto ou modal aberto (Kit Mídia, Calculadora m², Ficha Técnica, Lucro), você foca imediatamente nesse produto!\n" +
