@@ -108,7 +108,9 @@ const SUGGESTIONS = [
 const QUICK_PILLS = [
   { label: "Ver mais lucrativos", prompt: "Qual produto lucra mais na Shopee?" },
   { label: "Simular lucro", prompt: "Simular lucro com Ads na Shopee" },
-  { label: "Como funciona", prompt: "Como funciona o envio cego e prazo da fábrica?" }
+  { label: "Como funciona", prompt: "Como funciona o envio cego e prazo da fábrica?" },
+  { label: "Minhas vendas", prompt: "Analisar minhas vendas e CPC de Ads" },
+  { label: "Calendário", prompt: "Calendário de postagem por nicho" }
 ];
 
 const NICHE_PILLS = [
@@ -754,13 +756,36 @@ export function SmdAssistantChat() {
 
   const currentEmotion = isFocusMode ? "focus" : isIdle && !isOpen ? "sleeping" : emotion;
 
+  const previousPriceMap = React.useMemo(() => {
+    if (typeof window === 'undefined' || !Array.isArray(products) || products.length === 0) return null;
+    try {
+      const SNAP_KEY = 'smd_lumen_price_snapshot';
+      const raw = localStorage.getItem(SNAP_KEY);
+      const prevMap = raw ? JSON.parse(raw) : {};
+      const nextMap = {};
+      products.forEach((p) => {
+        if (p?.id && Number(p.wholesalePrice) > 0) {
+          nextMap[p.id] = Number(p.wholesalePrice);
+        }
+      });
+      localStorage.setItem(SNAP_KEY, JSON.stringify(nextMap));
+      return prevMap;
+    } catch {
+      return null;
+    }
+  }, [products]);
+
   const proactiveAlerts = React.useMemo(() => {
     if (!currentUser) return [];
     const ownOrders = (orders || []).filter(
       (o) => o.resellerEmail === currentUser.email || o.userId === currentUser.id
     );
-    return buildProactiveAffiliateAlerts({ products: products || [], orders: ownOrders });
-  }, [currentUser, products, orders]);
+    return buildProactiveAffiliateAlerts({
+      products: products || [],
+      orders: ownOrders,
+      previousPriceMap
+    });
+  }, [currentUser, products, orders, previousPriceMap]);
 
   return (
     <>

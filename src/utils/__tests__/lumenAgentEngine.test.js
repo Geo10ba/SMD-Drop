@@ -3,7 +3,10 @@ import {
   ESTIMATE_DISCLAIMER,
   runDeterministicLumenAgent,
   buildProactiveAffiliateAlerts,
-  buildLumenPromptWithCatalogContext
+  buildLumenPromptWithCatalogContext,
+  buildPostingCalendarByNiche,
+  analyzeAffiliatePerformance,
+  buildFactoryLumenAdminInsights
 } from '../lumenAgentEngine';
 import { calculateRealProfit, calculateAdsSimulation } from '../channelPricing';
 
@@ -191,19 +194,134 @@ describe('lumenAgentEngine - Agente de IA Vendedor (Fases 1 e 2)', () => {
     expect(sysText).not.toContain('ORD-999');
   });
 
-  it('gera avisos proativos (Fase 2) para novos produtos, guia do 1º pedido e pedido parado > 48h', () => {
+  it('gera avisos proativos (Fase 2) para novos produtos, preço caiu, Pix pendente e pedido parado > 48h', () => {
     const now = Date.UTC(2026, 11, 19, 12, 0, 0);
     const alerts = buildProactiveAffiliateAlerts({
       products: [
         { ...MOCK_CATALOG[0], createdAt: new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString() }
       ],
       orders: [
-        { id: 'ORD-STALL', status: 'em_producao', createdAt: new Date(now - 72 * 60 * 60 * 1000).toISOString() }
+        { id: 'ORD-STALL', status: 'em_producao', createdAt: new Date(now - 72 * 60 * 60 * 1000).toISOString() },
+        { id: 'ORD-PIX', status: 'aguardando_pagamento', paymentStatus: 'pending', total: 49.9, createdAt: new Date(now - 1000).toISOString() }
+      ],
+      previousPriceMap: { 'prod-nome-50': 46.49 },
+      nowMs: now
+    });
+
+    expect(alerts.some((a) => a.id === 'price_drop')).toBe(true);
+    expect(alerts.some((a) => a.id === 'pending_pix' && a.orderId === 'ORD-PIX')).toBe(true);
+    expect(alerts.some((a) => a.id === 'new_products')).toBe(true);
+    expect(alerts.some((a) => a.id === 'stalled_orders' && a.orderId === 'ORD-STALL')).toBe(true);
+  });
+
+  it('Fase 3: gera kit de anúncio com margem, ordem de fotos, roteiro de vídeo e calendário por nicho', () => {
+    const copyRes = runDeterministicLumenAgent({
+      question: 'Gere roteiro de vídeo e legenda do Kit Mídia para o Nome Personalizado MDF 50cm na Shopee',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+    expect(copyRes.intent).toBe('mediakit_copy');
+    expect(copyRes.answer).toContain('Sugestão de capa e ordem das fotos');
+    expect(copyRes.answer).toContain('Roteiro curto');
+    expect(copyRes.answer).toContain('89,99');
+
+    const cal = buildPostingCalendarByNiche('bebe');
+    expect(cal.weeklyPlan.length).toBeGreaterThanOrEqual(3);
+    expect(cal.seasonalDates.length).toBeGreaterThanOrEqual(3);
+
+    const calAgentRes = runDeterministicLumenAgent({
+      question: 'Qual o calendário de postagem e datas comemorativas para nicho bebê?',
+      catalog: MOCK_CATALOG,
+      isAuthenticated: true
+    });
+    expect(calAgentRes.intent).toBe('content_calendar');
+    expect(calAgentRes.answer).toContain('Dia das Mães');
+  });
+
+  it('Fase 4: analisa vendas do mês do afiliado e alerta quando CPC do Ads excede o CPC máximo', () => {
+    const now = Date.UTC(2026, 11, 19, 12, 0, 0);
+    const res = analyzeAffiliatePerformance({
+      orders: [
+        {
+          id: 'ORD-10',
+          createdAt: new Date(now - 3600 * 1000).toISOString(),
+          wholesaleTotal: 39.49,
+          items: [
+            {
+              productId: 'prod-nome-50',
+              title: 'Nome Personalizado MDF 50cm',
+              quantity: 2,
+              unitWholesalePrice: 39.49,
+              suggestedRetailPrice: 89.99
+            }
+          ]
+        }
+      ],
+      catalog: MOCK_CATALOG,
+      channelId: 'shopee_fge',
+      cpc: 0.90,
+      conversionPct: 3.0,
+      nowMs: now
+    });
+
+    expect(res.metrics.ordersCount).toBe(1);
+    expect(res.metrics.cpcAboveLimit).toBe(true);
+    expect(res.answer).toContain('Alerta de Ads');
+    expect(res.answer).toContain(ESTIMATE_DISCLAIMER);
+
+    // Sem autenticação, agente não revela dados nem roda analítico pessoal
+    const blockedAnon = runDeterministicLumenAgent({
+      question: 'Analisar minhas vendas e lucro do mês',
+      catalog: MOCK_CATALOG,
+      orders: [{ id: 'ORD-10', wholesaleTotal: 39.49, items: [] }],
+      isAuthenticated: false
+    });
+    expect(blockedAnon.intent).toBe('auth_required_analytics');
+  });
+
+  it('Fase 5: compila resumo da fábrica, auditoria de custo IA, sugestões de ajuste e risco de churn sem alterar dados', () => {
+    const now = Date.UTC(2026, 11, 19, 12, 0, 0);
+    const tightProduct = {
+      id: 'prod-tight',
+      title: 'Quadro Parado Margem Apertada',
+      wholesalePrice: 48.00,
+      suggestedRetailPrice: 70.00,
+      status: 'approved'
+    };
+
+    const insights = buildFactoryLumenAdminInsights({
+      orders: [
+        {
+          id: 'ORD-AT',
+          resellerEmail: 'ativo@loja.com',
+          wholesaleTotal: 39.49,
+          createdAt: new Date(now - 2 * 3600 * 1000).toISOString(),
+          items: [{ productId: 'prod-nome-50', title: 'Nome Personalizado MDF 50cm', quantity: 1 }]
+        }
+      ],
+      products: [...MOCK_CATALOG, tightProduct],
+      users: [
+        { id: 'u1', name: 'Ativo', email: 'ativo@loja.com', role: 'reseller', status: 'aprovado', createdAt: new Date(now - 30 * 86400000).toISOString() },
+        { id: 'u2', name: 'Parado', email: 'parado@loja.com', phone: '11999998888', role: 'reseller', status: 'aprovado', createdAt: new Date(now - 12 * 86400000).toISOString() }
+      ],
+      conversations: [
+        { id: 'c1', question: 'Qual nome lucra mais?', answer_source: 'calculator', handoff_triggered: false },
+        { id: 'c2', question: 'Qual nome lucra mais?', answer_source: 'calculator', handoff_triggered: false },
+        { id: 'c3', question: 'Faz entrega especial no Acre?', answer_source: 'llm_grounded', intent: 'uncertain_handoff', handoff_triggered: true }
       ],
       nowMs: now
     });
 
-    expect(alerts.some((a) => a.id === 'new_products')).toBe(true);
-    expect(alerts.some((a) => a.id === 'stalled_orders' && a.orderId === 'ORD-STALL')).toBe(true);
+    expect(insights.dailySummary.ordersToday).toBe(1);
+    expect(insights.dailySummary.activeResellersCount).toBe(1);
+    expect(insights.audit.totalConversations).toBe(3);
+    expect(insights.audit.freeCacheCallsCount).toBe(2);
+    expect(insights.audit.llmCallsCount).toBe(1);
+    expect(insights.audit.unansweredCount).toBe(1);
+    expect(insights.audit.topQuestions[0].count).toBe(2);
+    expect(insights.churnRiskResellers.some((u) => u.email === 'parado@loja.com')).toBe(true);
+    expect(insights.priceSuggestions.some((s) => s.productId === 'prod-tight')).toBe(true);
+    // Garantia dura: insight apenas sugere, nunca altera wholesalePrice do objeto original
+    expect(tightProduct.wholesalePrice).toBe(48.00);
   });
 });

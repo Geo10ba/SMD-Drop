@@ -13,7 +13,9 @@ import {
   DEFAULT_ADS_CPC,
   DEFAULT_ADS_CONVERSION_PCT,
   calculateRealProfit,
-  calculateAdsSimulation
+  calculateAdsSimulation,
+  calculateSafeWholesalePrice,
+  calculateBreakEvenAndSuggestions
 } from './channelPricing.js';
 
 export const ESTIMATE_DISCLAIMER = 'Estimativa — o resultado varia conforme anúncio, frete, região e taxa de conversão.';
@@ -72,6 +74,7 @@ export function sanitizePublicProductSummary(p) {
   const wholesale = Number(p?.wholesalePrice ?? p?.wholesale_price ?? 0) || 0;
   const suggested = Number(p?.suggestedRetailPrice ?? p?.suggested_retail_price ?? 0) || 0;
   const img = p?.image || p?.image_url || (Array.isArray(p?.images) && p.images[0]) || '';
+  const imgs = Array.isArray(p?.images) && p.images.length > 0 ? p.images.filter(Boolean) : (img ? [img] : []);
   return {
     id: String(p?.id || ''),
     title: String(p?.title || 'Produto SMD Drop'),
@@ -81,11 +84,25 @@ export function sanitizePublicProductSummary(p) {
     suggestedRetailPrice: suggested,
     leadTimeDays: Number(p?.leadTimeDays ?? p?.lead_time_days ?? 3) || 3,
     image: img,
+    images: imgs,
     description: String(p?.description || '').replace(/<!--SMD_META:[\s\S]*?-->/g, '').trim(),
     dimensions: p?.dimensions || null,
     ncm: p?.ncm || '3926.90.90',
     variations: Array.isArray(p?.variations) ? p.variations : []
   };
+}
+
+export function formatOrderStatusSimple(status) {
+  const st = String(status || '').toLowerCase();
+  if (st === 'aguardando_pagamento' || st === 'pending') return 'Aguardando pagamento PIX';
+  if (st === 'aguardando_impressao') return 'Pedido recebido na fábrica (aguardando etiqueta/impressão)';
+  if (st === 'pagamento_confirmado') return 'Pagamento confirmado (entrando na fila de corte)';
+  if (st === 'corte_laser' || st === 'em_producao' || st === 'in_production') return 'Em produção na fábrica';
+  if (st === 'pronto_envio') return 'Pronto para coleta da transportadora';
+  if (st === 'despachado' || st === 'enviado' || st === 'shipped') return 'Enviado ao comprador';
+  if (st === 'entregue' || st === 'delivered') return 'Entregue ao destinatário';
+  if (st === 'cancelado' || st === 'cancelled') return 'Cancelado';
+  return status || 'Em processamento';
 }
 
 /**
@@ -352,28 +369,108 @@ export function findProductsByNiche(question, catalog, { channelId = 'shopee_fge
 }
 
 /**
- * Gera legenda e título SEO de anúncio a partir do Kit Mídia real do produto.
+ * Fase 3: Calendário de postagem simples por nicho / datas comemorativas.
+ */
+export function buildPostingCalendarByNiche(nicheId = 'bebe') {
+  const cleanNiche = normalizeText(nicheId || 'geral');
+  const sharedDates = [
+    { window: '15–30 dias antes do Dia das Mães (Mai)', angle: 'Presente personalizado para mãe/família' },
+    { window: '15–30 dias antes do Dia dos Pais (Ago)', angle: 'Decoração de escritório, garagem e churrasqueira' },
+    { window: 'Outubro (Dia das Crianças)', angle: 'Nomes e decoração lúdica para quarto infantil' },
+    { window: 'Novembro (Black Friday) & Dezembro (Natal)', angle: 'Combos de presentes e encomendas personalizadas antes do corte de envio' }
+  ];
+
+  const byNiche = {
+    bebe: [
+      { day: 'Seg', topic: 'Foto de quarto decorado com Nome 3D (antes/depois na parede)' },
+      { day: 'Qua', topic: 'Reels curto mostrando espessura do MDF 6mm e acabamento sem rebarba' },
+      { day: 'Sex', topic: 'Prova social + dica de presente para chá de bebê / maternidade' }
+    ],
+    religioso: [
+      { day: 'Ter', topic: 'Foto ambientada de salmos/oração em sala ou cantinho de fé' },
+      { day: 'Qui', topic: 'Vídeo curto do brilho/corte a laser para presentear família e amigos' },
+      { day: 'Dom', topic: 'Post leve de reflexão com link do anúncio no Stories/Status' }
+    ],
+    pet: [
+      { day: 'Seg', topic: 'Raças mais pedidas e opção de presente para tutor de pet' },
+      { day: 'Qui', topic: 'Reels mostrando silêncio do mecanismo de relógio perto dos pets' },
+      { day: 'Sáb', topic: 'Enquete nos Stories ("Qual raça combina com sua casa?") com link' }
+    ],
+    escritorio: [
+      { day: 'Seg', topic: 'Placas de sinalização e identificação para clínicas, lojas e cafés' },
+      { day: 'Qua', topic: 'Apresentação de durabilidade (ACM/MDF) e instalação fácil com dupla face' },
+      { day: 'Sex', topic: 'Chamada B2B para escritórios e consultórios renovando recepção' }
+    ],
+    presente: [
+      { day: 'Ter', topic: 'Quebra-cabeça/escultura personalizada com nomes da família' },
+      { day: 'Qui', topic: 'Vídeo desembalando + detalhe da gravação a laser' },
+      { day: 'Sáb', topic: 'Sugestão de presente criativo para aniversário e casamento' }
+    ]
+  };
+
+  return {
+    nicheId: cleanNiche,
+    weeklyPlan: byNiche[cleanNiche] || byNiche.presente,
+    seasonalDates: sharedDates
+  };
+}
+
+/**
+ * Fase 3: Gera pacote completo por marketplace a partir do Kit Mídia:
+ * título SEO, descrição, preço sugerido, margem real, ordem de fotos e roteiro curto de vídeo.
  */
 export function buildMediaKitListingCopy(product, { channelId = 'shopee_fge', isAuthenticated = true } = {}) {
   const prod = sanitizePublicProductSummary(product);
-  const seoTitle = prod.title.slice(0, 60);
+  const channel = SALES_CHANNELS[channelId] || SALES_CHANNELS.shopee_fge;
+  const maxTitleLen = channelId.startsWith('ml') ? 60 : 120;
+  const seoTitle = prod.title.slice(0, maxTitleLen);
   const descLines = prod.description
     ? prod.description.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 4)
-    : [`${prod.title} com corte a laser de alta precisão e envio rápido.`];
+    : [`${prod.title} fabricado sob demanda com corte a laser de alta precisão.`];
+
+  const card = buildProductChatCard(prod, { channelId, isAuthenticated });
+  const photoCount = prod.images.length;
+  const photoOrder =
+    photoCount > 1
+      ? [
+          `1. Capa (Foto #1): imagem principal limpa mostrando o produto por inteiro`,
+          `2. Foto #2: ângulo lateral / detalhe do corte a laser`,
+          ...(photoCount >= 3 ? [`3. Foto #3-${photoCount}: ambientação na parede/mesa e variações disponíveis`] : [])
+        ]
+      : ['1. Capa única: use a foto principal do Kit Mídia com boa nitidez (baixe em Fotos HD)'];
+
+  const videoScript = [
+    `Roteiro curto (15–20s para Reels/TikTok/Shopee Vídeo):`,
+    `• 0–3s (Gancho): Mostre o ${prod.title} já instalado no ambiente.`,
+    `• 4–12s (Prova): Close no corte limpo a laser e no material (${prod.category}).`,
+    `• 13–20s (Chamada): "Feito sob encomenda e enviado pronto para sua casa — garanta o seu no link."`
+  ];
+
+  const priceLine =
+    isAuthenticated && card.wholesalePrice !== null && card.estimatedNetProfit !== null
+      ? `• Preço sugerido (${channel.badge}): ${formatMoneyBR(card.suggestedRetailPrice)} | Seu atacado: ${formatMoneyBR(card.wholesalePrice)} | Margem est.: ${formatMoneyBR(card.estimatedNetProfit)} (${card.estimatedMarginPct}%)`
+      : `• Venda sugerida referência: ${card.suggestedRetailPrice ? formatMoneyBR(card.suggestedRetailPrice) : 'definir na calculadora'}`;
 
   const text = [
-    `Anúncio pronto a partir do Kit Mídia (${prod.title}):`,
-    `• Título (até 60 chars): ${seoTitle}`,
+    `Kit de Anúncio Pronto (${channel.name}):`,
+    `• Título SEO (${seoTitle.length}/${maxTitleLen} chars): ${seoTitle}`,
+    priceLine,
     `• Categoria: ${prod.category} | NCM: ${prod.ncm} | Prazo fábrica: ${prod.leadTimeDays} dia(s)`,
-    '• Legenda / Descrição:',
+    '',
+    'Descrição pronta para copiar:',
     ...descLines.map((l) => `  ${l}`),
     '',
-    'Dica: baixe as fotos HD originais no botão Kit Mídia do produto.'
+    'Sugestão de capa e ordem das fotos:',
+    ...photoOrder.map((pLine) => `  ${pLine}`),
+    '',
+    ...videoScript,
+    '',
+    ESTIMATE_DISCLAIMER
   ].join('\n');
 
   return {
     answer: text,
-    card: buildProductChatCard(prod, { channelId, isAuthenticated })
+    card
   };
 }
 
@@ -475,11 +572,12 @@ export function buildHumanHandoffPayload({
 }
 
 /**
- * Fase 2: Avisos proativos para afiliado autenticado (produtos recentes, quedas de preço e pedidos parados).
+ * Fase 2: Avisos proativos para afiliado autenticado (produto novo, preço caiu, pedido parado, Pix pendente).
  */
 export function buildProactiveAffiliateAlerts({
   products = [],
   orders = [],
+  previousPriceMap = null,
   nowMs = Date.now()
 } = {}) {
   const alerts = [];
@@ -488,23 +586,47 @@ export function buildProactiveAffiliateAlerts({
   );
   const safeOrders = Array.isArray(orders) ? orders : [];
 
-  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
-  const recentProducts = safeProds.filter((p) => {
-    const dt = p.createdAt || p.created_at;
-    if (!dt) return false;
-    const ms = new Date(dt).getTime();
-    return Number.isFinite(ms) && nowMs - ms <= SEVEN_DAYS_MS;
-  });
+  // 1. Preço caiu no catálogo
+  if (previousPriceMap && typeof previousPriceMap === 'object') {
+    const priceDrops = safeProds.filter((p) => {
+      const prevW = Number(previousPriceMap[p.id] || 0);
+      const curW = Number(p.wholesalePrice || 0);
+      return prevW > 0 && curW > 0 && curW < prevW - 0.01;
+    });
+    if (priceDrops.length > 0) {
+      const firstDrop = priceDrops[0];
+      const prevW = Number(previousPriceMap[firstDrop.id]);
+      const curW = Number(firstDrop.wholesalePrice);
+      alerts.push({
+        id: 'price_drop',
+        type: 'price_drop',
+        text: `Preço caiu: ${firstDrop.title} baixou no atacado de ${formatMoneyBR(prevW)} para ${formatMoneyBR(curW)}.`,
+        productId: firstDrop.id
+      });
+    }
+  }
 
-  if (recentProducts.length > 0) {
+  // 2. Pix pendente nos pedidos do afiliado
+  const pendingPixOrder = safeOrders.find((o) => {
+    const payStatus = String(o.paymentStatus || o.payment_status || '').toLowerCase();
+    const st = String(o.status || '').toLowerCase();
+    const payMethod = String(o.paymentMethod || o.payment_method || '').toLowerCase();
+    return (
+      payStatus === 'pending' ||
+      st === 'aguardando_pagamento' ||
+      (st === 'aguardando_impressao' && payMethod.includes('pix') && !o.paidAt)
+    );
+  });
+  if (pendingPixOrder) {
     alerts.push({
-      id: 'new_products',
-      type: 'product',
-      text: `${recentProducts.length} produto(s) recente(s) no catálogo (ex.: ${recentProducts[0].title}).`,
-      productId: recentProducts[0].id
+      id: 'pending_pix',
+      type: 'payment',
+      text: `Pix pendente no pedido #${pendingPixOrder.id} (${formatMoneyBR(pendingPixOrder.total || pendingPixOrder.wholesaleTotal || 0)}) — conclua para entrar no corte.`,
+      orderId: pendingPixOrder.id
     });
   }
 
+  // 3. Pedido parado > 48h
   const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
   const stalledOrders = safeOrders.filter((o) => {
     const st = String(o.status || '').toLowerCase();
@@ -519,11 +641,30 @@ export function buildProactiveAffiliateAlerts({
     alerts.push({
       id: 'stalled_orders',
       type: 'order',
-      text: `Pedido #${stalledOrders[0].id} em "${stalledOrders[0].status}" há mais de 48h — chame a fábrica se precisar priorizar.`,
+      text: `Pedido #${stalledOrders[0].id} em "${formatOrderStatusSimple(stalledOrders[0].status)}" há mais de 48h — chame a fábrica se precisar priorizar.`,
       orderId: stalledOrders[0].id
     });
   }
 
+  // 4. Produto novo publicado recentemente
+  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+  const recentProducts = safeProds.filter((p) => {
+    const dt = p.createdAt || p.created_at;
+    if (!dt) return false;
+    const ms = new Date(dt).getTime();
+    return Number.isFinite(ms) && nowMs - ms <= SEVEN_DAYS_MS;
+  });
+
+  if (recentProducts.length > 0) {
+    alerts.push({
+      id: 'new_products',
+      type: 'product',
+      text: `${recentProducts.length} produto(s) novo(s) no catálogo (ex.: ${recentProducts[0].title}).`,
+      productId: recentProducts[0].id
+    });
+  }
+
+  // 5. Guia do 1º pedido para quem ainda não vendeu
   if (safeOrders.length === 0 && safeProds.length > 0) {
     alerts.push({
       id: 'first_order_guide',
@@ -533,6 +674,337 @@ export function buildProactiveAffiliateAlerts({
   }
 
   return alerts;
+}
+
+/**
+ * Fase 4: Analista financeiro e comercial do afiliado (lê apenas vendas reais do afiliado conectado).
+ * Calcula vendas do mês, top itens, itens travados e verifica se Ads está consumindo o lucro (CPC > CPC máx).
+ */
+export function analyzeAffiliatePerformance({
+  orders = [],
+  catalog = [],
+  channelId = 'shopee_fge',
+  cpc = DEFAULT_ADS_CPC,
+  conversionPct = DEFAULT_ADS_CONVERSION_PCT,
+  nowMs = Date.now()
+} = {}) {
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const safeCatalog = (Array.isArray(catalog) ? catalog : [])
+    .filter((p) => !p.status || p.status === 'approved' || p.status === 'ativo')
+    .map(sanitizePublicProductSummary);
+
+  const curDate = new Date(nowMs);
+  const curMonth = curDate.getUTCMonth();
+  const curYear = curDate.getUTCFullYear();
+
+  const monthOrders = safeOrders.filter((o) => {
+    const rawDt = o.createdAt || o.created_at;
+    if (!rawDt) return false;
+    const d = new Date(rawDt);
+    return d.getUTCMonth() === curMonth && d.getUTCFullYear() === curYear;
+  });
+
+  const targetOrders = monthOrders.length > 0 ? monthOrders : safeOrders;
+  let monthRevenue = 0;
+  let monthWholesale = 0;
+  const soldByProduct = new Map();
+
+  for (const ord of targetOrders) {
+    const items = Array.isArray(ord.items) ? ord.items : [];
+    monthWholesale += Number(ord.wholesaleTotal ?? ord.wholesale_total ?? ord.total ?? 0) || 0;
+    for (const it of items) {
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      const unitSell = Number(it.customSellingPrice ?? it.suggestedRetailPrice ?? 0) || 0;
+      monthRevenue += unitSell * qty;
+      const key = String(it.productId || it.id || it.title || 'item');
+      const prev = soldByProduct.get(key) || { title: it.title || 'Produto', qty: 0, wholesale: Number(it.unitWholesalePrice ?? it.wholesalePrice ?? 0), retail: unitSell };
+      prev.qty += qty;
+      soldByProduct.set(key, prev);
+    }
+  }
+
+  const topSelling = Array.from(soldByProduct.values()).sort((a, b) => b.qty - a.qty);
+  const channel = SALES_CHANNELS[channelId] || SALES_CHANNELS.shopee_fge;
+  const cpcVal = Math.max(0, Number(cpc) || DEFAULT_ADS_CPC);
+  const convVal = Math.max(0.1, Number(conversionPct) || DEFAULT_ADS_CONVERSION_PCT);
+
+  // Avalia produtos do catálogo ou mais vendidos contra CPC máximo
+  const rankedCatalog = rankMostProfitableProducts(safeCatalog, { channelId, limit: 3, isAuthenticated: true });
+  const focusProd =
+    (topSelling[0] && safeCatalog.find((p) => normalizeText(p.title) === normalizeText(topSelling[0].title))) ||
+    (rankedCatalog[0] ? safeCatalog.find((p) => p.id === rankedCatalog[0].id) : null);
+
+  let adsAlertText = '';
+  let maxCpcAllowed = null;
+  let suggestedSwap = null;
+
+  if (focusProd && focusProd.wholesalePrice > 0 && focusProd.suggestedRetailPrice > 0) {
+    const dre = calculateRealProfit({
+      wholesaleCost: focusProd.wholesalePrice,
+      salePrice: focusProd.suggestedRetailPrice,
+      channelId
+    });
+    const adsSim = calculateAdsSimulation({
+      profitBeforeAds: dre.netProfit,
+      salePrice: dre.salePrice,
+      adsMode: 'cpc_conversion',
+      cpc: cpcVal,
+      conversionPct: convVal
+    });
+    maxCpcAllowed = adsSim.maxCpcForTarget;
+
+    if (cpcVal > maxCpcAllowed) {
+      adsAlertText = `Alerta de Ads: com CPC de ${formatMoneyBR(cpcVal)} (${convVal}% conv.), seu Ads custa ${formatMoneyBR(adsSim.adsCostPerOrder)}/pedido e ultrapassa o CPC máximo recomendado de ${formatMoneyBR(maxCpcAllowed)} em ${focusProd.title} (sobram só ${formatMoneyBR(adsSim.netProfitWithAds)}).`;
+    } else {
+      adsAlertText = `Ads sob controle em ${focusProd.title}: CPC atual ${formatMoneyBR(cpcVal)} está dentro do máximo recomendado de ${formatMoneyBR(maxCpcAllowed)} (${formatMoneyBR(adsSim.netProfitWithAds)} livres estimados/pedido).`;
+    }
+  }
+
+  if (rankedCatalog[0] && focusProd && rankedCatalog[0].id !== focusProd.id) {
+    suggestedSwap = rankedCatalog[0];
+  }
+
+  const estimatedMonthProfitBeforeChannel = Math.max(0, monthRevenue - monthWholesale);
+  const channelEstimate = monthRevenue > 0
+    ? monthOrders.length > 0
+      ? monthRevenue - monthWholesale - monthRevenue * ((channel.commissionPct || 14) / 100)
+      : estimatedMonthProfitBeforeChannel
+    : 0;
+
+  const lines = [
+    `Análise dos seus números (${monthOrders.length > 0 ? 'mês atual' : 'total da conta'}):`,
+    `• Pedidos contabilizados: ${targetOrders.length} | Custo atacado pago: ${formatMoneyBR(monthWholesale)}${monthRevenue > 0 ? ` | Venda est.: ${formatMoneyBR(monthRevenue)} | Lucro est. após canal: ${formatMoneyBR(channelEstimate)}` : ''}`,
+    topSelling.length > 0
+      ? `• Item que mais girou: ${topSelling[0].title} (${topSelling[0].qty} un.)`
+      : '• Você ainda não possui histórico de vendas — use os itens de maior lucro no catálogo para sua primeira campanha.',
+    adsAlertText || '• Para avaliar seu CPC de Ads, informe o produto e quanto está pagando por clique.',
+    suggestedSwap
+      ? `• Sugestão de troca com margem maior: **${suggestedSwap.title}** (Atacado ${formatMoneyBR(suggestedSwap.wholesalePrice)} -> Sugerido ${formatMoneyBR(suggestedSwap.suggestedRetailPrice)}, lucro est. ${formatMoneyBR(suggestedSwap.estimatedNetProfit)} na ${suggestedSwap.channelBadge}).`
+      : '',
+    '',
+    ESTIMATE_DISCLAIMER
+  ].filter(Boolean);
+
+  return {
+    answer: lines.join('\n'),
+    metrics: {
+      ordersCount: targetOrders.length,
+      monthWholesale: Math.round(monthWholesale * 100) / 100,
+      monthRevenue: Math.round(monthRevenue * 100) / 100,
+      estimatedMonthProfit: Math.round(channelEstimate * 100) / 100,
+      topSelling: topSelling.slice(0, 3),
+      maxCpcAllowed,
+      cpcAboveLimit: maxCpcAllowed !== null ? cpcVal > maxCpcAllowed : false
+    },
+    cards: suggestedSwap ? [suggestedSwap] : (rankedCatalog.slice(0, 2))
+  };
+}
+
+/**
+ * Fase 5 (Admin Fábrica): gera resumo diário, auditoria de conversas/custo IA,
+ * sugestões de ajuste de preço para aprovação humana e detecção de afiliado prestes a desistir.
+ * NUNCA altera dados automaticamente.
+ */
+export function buildFactoryLumenAdminInsights({
+  orders = [],
+  products = [],
+  users = [],
+  conversations = [],
+  nowMs = Date.now()
+} = {}) {
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const safeProducts = Array.isArray(products) ? products : [];
+  const safeUsers = Array.isArray(users) ? users : [];
+  const safeConvs = Array.isArray(conversations) ? conversations : [];
+
+  const publishedProducts = safeProducts.filter((p) => p.status === 'approved' || p.status === 'ativo');
+  const todayStartMs = nowMs - 24 * 60 * 60 * 1000;
+  const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+
+  // Pedidos recentes e ativos
+  const ordersToday = safeOrders.filter((o) => {
+    const ms = o.createdAt || o.created_at ? new Date(o.createdAt || o.created_at).getTime() : NaN;
+    return Number.isFinite(ms) && ms >= todayStartMs;
+  });
+
+  // Produtos vendidos por ID/título
+  const soldProductIds = new Set();
+  const soldProductTitles = new Set();
+  const orderCountByReseller = new Map();
+  const lastOrderByReseller = new Map();
+
+  for (const o of safeOrders) {
+    const emailKey = String(o.resellerEmail || o.reseller_email || '').toLowerCase().trim();
+    const ordMs = o.createdAt || o.created_at ? new Date(o.createdAt || o.created_at).getTime() : 0;
+    if (emailKey) {
+      orderCountByReseller.set(emailKey, (orderCountByReseller.get(emailKey) || 0) + 1);
+      if (ordMs > (lastOrderByReseller.get(emailKey) || 0)) {
+        lastOrderByReseller.set(emailKey, ordMs);
+      }
+    }
+    const items = Array.isArray(o.items) ? o.items : [];
+    for (const it of items) {
+      if (it.productId || it.id) soldProductIds.add(String(it.productId || it.id));
+      if (it.title) soldProductTitles.add(normalizeText(it.title));
+    }
+  }
+
+  const activeResellers = safeUsers.filter((u) => {
+    if (u.role === 'admin') return false;
+    const em = String(u.email || '').toLowerCase().trim();
+    const lastMs = lastOrderByReseller.get(em) || 0;
+    return lastMs > 0 && nowMs - lastMs <= fourteenDaysMs;
+  });
+
+  const stalledProducts = publishedProducts.filter(
+    (p) => !soldProductIds.has(String(p.id)) && !soldProductTitles.has(normalizeText(p.title))
+  );
+
+  // Detectar afiliado prestes a desistir (aprovado com 0 pedidos após >7 dias OU sem pedido há >14 dias)
+  const churnRiskResellers = safeUsers
+    .filter((u) => u.role !== 'admin' && (u.status === 'aprovado' || !u.status))
+    .map((u) => {
+      const em = String(u.email || '').toLowerCase().trim();
+      const count = orderCountByReseller.get(em) || 0;
+      const lastOrderMs = lastOrderByReseller.get(em) || 0;
+      const createdMs = u.createdAt || u.created_at ? new Date(u.createdAt || u.created_at).getTime() : nowMs;
+      const daysSinceSignup = Math.floor((nowMs - createdMs) / (24 * 60 * 60 * 1000));
+      const daysSinceLastOrder = lastOrderMs > 0 ? Math.floor((nowMs - lastOrderMs) / (24 * 60 * 60 * 1000)) : null;
+
+      let reason = null;
+      if (count === 0 && daysSinceSignup >= 7) {
+        reason = `Cadastrado há ${daysSinceSignup} dias e ainda não fez o 1º pedido`;
+      } else if (count > 0 && daysSinceLastOrder !== null && daysSinceLastOrder >= 14) {
+        reason = `Sem novos pedidos há ${daysSinceLastOrder} dias (já comprou ${count}x antes)`;
+      }
+
+      if (!reason) return null;
+      const cleanPhone = String(u.phone || '').replace(/\D/g, '');
+      return {
+        id: u.id,
+        name: u.name || u.email,
+        email: u.email,
+        phone: u.phone || '',
+        reason,
+        whatsappUrl: cleanPhone.length >= 10
+          ? `https://wa.me/55${cleanPhone.replace(/^55/, '')}?text=${encodeURIComponent(`Olá ${u.name || ''}, aqui é da fábrica SMD Drop! Vi seu cadastro conosco e quero te ajudar a escolher os produtos com melhor margem na Shopee/ML.`)}`
+          : null
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 10);
+
+  // Sugestões de ajuste de preço para a fábrica APROVAR (nunca aplica sozinho)
+  const priceSuggestions = stalledProducts
+    .filter((p) => Number(p.wholesalePrice) > 0 && Number(p.suggestedRetailPrice) > 0)
+    .map((p) => {
+      const dre = calculateRealProfit({
+        wholesaleCost: Number(p.wholesalePrice),
+        salePrice: Number(p.suggestedRetailPrice),
+        channelId: 'shopee_fge'
+      });
+      if (dre.netProfit >= 15 && dre.netMarginPct >= 18) return null;
+
+      const safeCalc = calculateSafeWholesalePrice({
+        suggestedRetailPrice: Number(p.suggestedRetailPrice),
+        estimatedCost: Number(p.wholesalePrice) * 0.55,
+        channelId: 'shopee_fge',
+        targetFactoryProfit: Number(p.wholesalePrice) * 0.25,
+        targetResellerProfit: 15.0
+      });
+
+      if (safeCalc.isViable && safeCalc.wholesalePrice < Number(p.wholesalePrice)) {
+        return {
+          productId: p.id,
+          title: p.title,
+          adjustmentType: 'wholesale',
+          currentWholesale: Number(p.wholesalePrice),
+          suggestedWholesale: safeCalc.wholesalePrice,
+          suggestedRetail: Number(p.suggestedRetailPrice),
+          currentResellerProfit: Math.round(dre.netProfit * 100) / 100,
+          newResellerProfit: safeCalc.resellerNetProfit,
+          reason: `Item parado com lucro apertado na Shopee FGE (${formatMoneyBR(dre.netProfit)}). Sugestão eleva ganho estimado do afiliado para ${formatMoneyBR(safeCalc.resellerNetProfit)}.`
+        };
+      }
+
+      const retailSug = calculateBreakEvenAndSuggestions({
+        wholesaleCost: Number(p.wholesalePrice),
+        channelId: 'shopee_fge'
+      });
+      const targetRetail = Math.max(Number(p.suggestedRetailPrice), retailSug.competitivePrice15);
+      if (targetRetail <= Number(p.suggestedRetailPrice) + 1) return null;
+
+      const newDre = calculateRealProfit({
+        wholesaleCost: Number(p.wholesalePrice),
+        salePrice: targetRetail,
+        channelId: 'shopee_fge'
+      });
+
+      return {
+        productId: p.id,
+        title: p.title,
+        adjustmentType: 'retail',
+        currentWholesale: Number(p.wholesalePrice),
+        suggestedWholesale: Number(p.wholesalePrice),
+        suggestedRetail: Math.round(targetRetail * 100) / 100,
+        currentResellerProfit: Math.round(dre.netProfit * 100) / 100,
+        newResellerProfit: Math.round(newDre.netProfit * 100) / 100,
+        reason: `Item parado com lucro apertado (${formatMoneyBR(dre.netProfit)}). Subindo sugerido p/ ${formatMoneyBR(targetRetail)}, afiliado passa a lucrar est. ${formatMoneyBR(newDre.netProfit)}.`
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 8);
+
+  // Auditoria das conversas Lumen (perguntas frequentes, sem resposta e custo IA)
+  const questionFreq = new Map();
+  let llmCallsCount = 0;
+  let freeCacheCallsCount = 0;
+  const unansweredQuestions = [];
+
+  for (const c of safeConvs) {
+    const qText = String(c.question || '').trim();
+    if (qText) {
+      const k = normalizeText(qText).slice(0, 90);
+      const entry = questionFreq.get(k) || { question: qText, count: 0 };
+      entry.count += 1;
+      questionFreq.set(k, entry);
+    }
+    const src = String(c.answer_source || c.answerSource || 'deterministic');
+    if (src.startsWith('llm')) llmCallsCount += 1;
+    else freeCacheCallsCount += 1;
+
+    if (c.handoff_triggered || c.handoffTriggered || src === 'fallback_handoff' || c.intent === 'uncertain_handoff') {
+      unansweredQuestions.push(c);
+    }
+  }
+
+  const topQuestions = Array.from(questionFreq.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+
+  // Estimativa simbólica conservadora de custo LLM (~US$ 0.0006/chamada = ~R$ 0,0035)
+  const estimatedAiCostBrl = Math.round(llmCallsCount * 0.0035 * 100) / 100;
+
+  return {
+    dailySummary: {
+      totalOrders: safeOrders.length,
+      ordersToday: ordersToday.length,
+      activeResellersCount: activeResellers.length,
+      stalledProductsCount: stalledProducts.length,
+      publishedProductsCount: publishedProducts.length
+    },
+    audit: {
+      totalConversations: safeConvs.length,
+      freeCacheCallsCount,
+      llmCallsCount,
+      estimatedAiCostBrl,
+      unansweredCount: unansweredQuestions.length,
+      unansweredQuestions: unansweredQuestions.slice(0, 20),
+      topQuestions
+    },
+    priceSuggestions,
+    churnRiskResellers
+  };
 }
 
 /**
@@ -614,7 +1086,7 @@ export function runDeterministicLumenAgent({
       safeOrders.length > 0
         ? safeOrders
             .slice(0, 3)
-            .map((o) => `• #${o.id}: ${o.status || 'pagamento_confirmado'} (${formatMoneyBR(o.wholesaleTotal || o.total || 0)})${o.trackingCode ? ` — Rastreio ${o.trackingCode}` : ''}`)
+            .map((o) => `• #${o.id}: ${formatOrderStatusSimple(o.status)} (${formatMoneyBR(o.wholesaleTotal || o.total || 0)})${o.trackingCode ? ` — Rastreio ${o.trackingCode}` : ''}`)
             .join('\n')
         : 'Você ainda não tem pedidos registrados na sua conta.';
 
@@ -623,6 +1095,64 @@ export function runDeterministicLumenAgent({
       intent: 'affiliate_orders_wallet',
       source: 'database',
       answer: `${balLine}\n\nSeus pedidos recentes:\n${ordSummary}`,
+      cards: [],
+      handoff: null
+    };
+  }
+
+  // 3B. Fase 4: Analista de vendas do mês e alerta de CPC Ads comendo lucro (exige autenticação)
+  if (/(minhas vendas|lucro do mes|lucro do mês|o que vendeu|o que travou|analise.*vendas|análise.*vendas|ads comendo|cpc acima|cpc maximo|cpc máximo|troca de produto|trocar produto)/.test(q)) {
+    if (!isAuthenticated) {
+      return {
+        handled: true,
+        intent: 'auth_required_analytics',
+        source: 'guardrail',
+        answer: 'Para analisar suas vendas reais do mês e comparar o CPC do seu anúncio, faça login na sua conta de revendedor primeiro.',
+        cards: [],
+        handoff: null
+      };
+    }
+
+    const cpcMatch = q.match(/cpc\s*(?:de|em|:)?\s*(?:r\$\s*)?(\d+(?:[.,]\d+)?)/i);
+    const parsedCpc = cpcMatch ? parseFloat(cpcMatch[1].replace(',', '.')) : adsOptions?.cpc;
+    const perf = analyzeAffiliatePerformance({
+      orders,
+      catalog,
+      channelId: detectChannelFromQuestion(rawQ, 'shopee_fge'),
+      cpc: parsedCpc,
+      conversionPct: adsOptions?.conversionPct
+    });
+
+    return {
+      handled: true,
+      intent: 'affiliate_performance_analysis',
+      source: 'calculator',
+      answer: perf.answer,
+      cards: perf.cards,
+      calculatorData: perf.metrics,
+      handoff: null
+    };
+  }
+
+  // 3C. Fase 3: Calendário de postagem por nicho / datas comemorativas
+  if (/(calendario|calendário|datas comemorativas|quando postar|plano de postagem)/.test(q)) {
+    const matchedNicheKey = Object.keys(NICHE_DEFINITIONS).find((k) =>
+      hasWholeWordOrPhrase(q, k) || NICHE_DEFINITIONS[k].keywords.some((kw) => hasWholeWordOrPhrase(q, kw))
+    ) || 'presente';
+    const cal = buildPostingCalendarByNiche(matchedNicheKey);
+    const calText = [
+      `Calendário simples de postagem (${(NICHE_DEFINITIONS[matchedNicheKey]?.label || 'Presentes & Decoração')}):`,
+      ...cal.weeklyPlan.map((w) => `• **${w.day}**: ${w.topic}`),
+      '',
+      'Datas sazonais principais:',
+      ...cal.seasonalDates.map((d) => `• ${d.window}: ${d.angle}`)
+    ].join('\n');
+
+    return {
+      handled: true,
+      intent: 'content_calendar',
+      source: 'faq_cache',
+      answer: calText,
       cards: [],
       handoff: null
     };
@@ -722,8 +1252,8 @@ export function runDeterministicLumenAgent({
     };
   }
 
-  // 6. Legenda / texto de anúncio a partir do Kit Mídia (antes do filtro genérico por nicho)
-  if (/(legenda|copy|texto de anuncio|texto do anuncio|titulo seo|kit midia)/.test(q)) {
+  // 6. Fase 3: Legenda, ordem de fotos e roteiro de vídeo a partir do Kit Mídia
+  if (/(legenda|copy|texto de anuncio|texto do anuncio|titulo seo|kit midia|roteiro de video|roteiro de vídeo|ordem das fotos|foto de capa)/.test(q)) {
     const matchedProd = findBestMatchingProduct(rawQ, catalog, activeProductId);
     if (matchedProd) {
       const copyRes = buildMediaKitListingCopy(matchedProd, { channelId, isAuthenticated });

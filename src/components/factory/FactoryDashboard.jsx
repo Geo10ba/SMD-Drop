@@ -41,7 +41,8 @@ import {
   FileEdit,
   Image as ImageIcon,
   Ruler,
-  Tag
+  Tag,
+  Bot
 } from 'lucide-react';
 import { CategoryManagerModal } from './CategoryManagerModal';
 import { EditProductModal } from './EditProductModal';
@@ -50,6 +51,7 @@ import { FactoryCostsModal, FactoryCostsContent } from './FactoryCostsModal';
 import { MagicImportModal } from '../reseller/MagicImportModal';
 import { BatchTitleOptimizerModal } from './BatchTitleOptimizerModal';
 import { BulkSizePricingModal } from './BulkSizePricingModal';
+import { FactoryLumenAuditTab } from './FactoryLumenAuditTab';
 import { Wand2, Clock, CheckCircle, XCircle as XCircleIcon, Send } from 'lucide-react';
 import { parseShopeeFilesWithReport } from '../../lib/shopeeImporter';
 import { OrderDetailsModal } from './OrderDetailsModal';
@@ -680,7 +682,7 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
         </div>
 
         {/* Tab Navigation Menu Grid - Zero Horizontal Scroll */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 w-full pt-6 border-t border-slate-700/60 mt-6 text-xs font-bold">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2 w-full pt-6 border-t border-slate-700/60 mt-6 text-xs font-bold">
           <button
             onClick={() => setActiveTab('analytics')}
             className={`py-2.5 px-3 rounded-xl transition-all flex items-center justify-between gap-1.5 border text-xs ${
@@ -807,6 +809,19 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
           >
             <span className="flex items-center gap-1.5 truncate">
               <Building2 size={15} className="shrink-0 text-amber-400" /> Custos & Insumos
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('lumen_audit')}
+            className={`py-2.5 px-3 rounded-xl transition-all flex items-center justify-between gap-1.5 border text-xs ${
+              activeTab === 'lumen_audit'
+                ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white font-extrabold shadow-md border-purple-400'
+                : 'bg-slate-800/80 hover:bg-slate-700/90 text-purple-300 hover:text-white border-purple-500/30'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <Bot size={15} className="shrink-0 text-purple-300" /> Lumen IA
             </span>
           </button>
         </div>
@@ -1606,6 +1621,19 @@ export const FactoryDashboard = ({ onOpenFulfillment, onOpenNewProduct, activeTa
             </table>
           </div>
         </div>
+      )}
+
+      {/* TAB: LUMEN IA FASE 5 & AUDITORIA */}
+      {activeTab === 'lumen_audit' && (
+        <FactoryLumenAuditTab
+          orders={orders}
+          products={products}
+          users={users}
+          companySettings={companySettings}
+          updateCompanySettings={updateCompanySettings}
+          updateProduct={updateProduct}
+          showNotification={showNotification}
+        />
       )}
 
       {/* TAB 6: SETTINGS, FOOTER, MY SITES & LEGAL SHIELDING */}

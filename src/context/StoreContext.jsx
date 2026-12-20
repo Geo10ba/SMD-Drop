@@ -1449,7 +1449,8 @@ export const StoreProvider = ({ children }) => {
                 return sanitizeHeroSettings({ ...defaultHero, ...fetchedHero });
               })(),
               termsContent: s.legal_terms || prev.termsContent,
-              privacyContent: s.legal_privacy || prev.privacyContent
+              privacyContent: s.legal_privacy || prev.privacyContent,
+              lumenDailyLimit: Number(s.lumen_daily_limit || prev.lumenDailyLimit || 30)
             };
             if (typeof window !== 'undefined') {
               localStorage.setItem('smd_company_settings', JSON.stringify(mergedSettings));
@@ -2822,6 +2823,7 @@ export const StoreProvider = ({ children }) => {
         texto_simples: true
       },
       disabledFontIds: [],
+      lumenDailyLimit: 30,
       termsContent: DEFAULT_TERMS_OF_SERVICE.trim(),
       privacyContent: DEFAULT_PRIVACY_POLICY.trim()
     };
@@ -2888,6 +2890,7 @@ export const StoreProvider = ({ children }) => {
           legal_privacy: updated.privacyContent || '',
           items_per_row: itemsPerRow,
           items_per_page: itemsPerPage,
+          lumen_daily_limit: Number(updated.lumenDailyLimit) || 30,
           updated_at: new Date().toISOString()
         }, { onConflict: 'id' }).then(({ error }) => {
           if (error) console.warn('[Supabase Company Settings Sync Error]:', error.message);

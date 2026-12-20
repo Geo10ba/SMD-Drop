@@ -1,12 +1,14 @@
 import {
   applyCors,
   getOptionalSupabaseUser,
+  requireSupabaseUser,
   getSupabaseServerConfig
 } from './_lib/auth.js';
 import {
   runDeterministicLumenAgent,
   buildLumenPromptWithCatalogContext,
   buildHumanHandoffPayload,
+  buildFactoryLumenAdminInsights,
   DEFAULT_WHATSAPP_HANDOFF_URL
 } from '../src/utils/lumenAgentEngine.js';
 import { deserializeProductFromSupabase } from '../src/utils/productSerialization.js';
@@ -203,8 +205,84 @@ export default async function handler(req, res) {
     return;
   }
 
+  if (req.method === 'GET') {
+    const adminAuth = await requireSupabaseUser(req, res, { requireAdmin: true });
+    if (!adminAuth) return;
+
+    const { url: supabaseUrl, anonKey, serviceRoleKey } = getSupabaseServerConfig();
+    const readKey = serviceRoleKey || anonKey;
+    if (!supabaseUrl || !readKey) {
+      return res.status(500).json({ error: 'Supabase não configurado no servidor.' });
+    }
+
+    try {
+      const [conversations, orders, products, users, settings] = await Promise.all([
+        fetchSupabaseJson(
+          supabaseUrl,
+          serviceRoleKey || adminAuth.token,
+          'lumen_conversations?select=id,user_id,user_email,question,answer,intent,answer_source,handoff_triggered,created_at&order=created_at.desc&limit=200'
+        ),
+        fetchSupabaseJson(
+          supabaseUrl,
+          serviceRoleKey || adminAuth.token,
+          'orders?select=id,reseller_email,wholesale_total,total,status,items,created_at&order=created_at.desc&limit=300'
+        ),
+        fetchSupabaseJson(
+          supabaseUrl,
+          serviceRoleKey || adminAuth.token,
+          'products?select=id,title,wholesale_price,suggested_retail_price,status,description&limit=200'
+        ),
+        fetchSupabaseJson(
+          supabaseUrl,
+          serviceRoleKey || adminAuth.token,
+          'users?select=id,name,email,phone,role,status,created_at&limit=300'
+        ),
+        fetchSupabaseJson(
+          supabaseUrl,
+          readKey,
+          'company_settings?id=eq.1&select=lumen_daily_limit&limit=1'
+        )
+      ]);
+
+      const normalizedProducts = (Array.isArray(products) ? products : []).map((p) =>
+        deserializeProductFromSupabase(p)
+      );
+      const normalizedOrders = (Array.isArray(orders) ? orders : []).map((o) => ({
+        ...o,
+        resellerEmail: o.reseller_email,
+        wholesaleTotal: Number(o.wholesale_total ?? o.total ?? 0),
+        createdAt: o.created_at
+      }));
+      const normalizedUsers = (Array.isArray(users) ? users : []).map((u) => ({
+        ...u,
+        createdAt: u.created_at
+      }));
+
+      const insights = buildFactoryLumenAdminInsights({
+        orders: normalizedOrders,
+        products: normalizedProducts,
+        users: normalizedUsers,
+        conversations: Array.isArray(conversations) ? conversations : []
+      });
+
+      const currentDailyLimit =
+        Array.isArray(settings) && settings[0]?.lumen_daily_limit
+          ? Number(settings[0].lumen_daily_limit)
+          : DEFAULT_DAILY_LIMIT;
+
+      return res.status(200).json({
+        success: true,
+        dailyLimit: currentDailyLimit,
+        recentConversations: Array.isArray(conversations) ? conversations.slice(0, 50) : [],
+        ...insights
+      });
+    } catch (err) {
+      return res.status(500).json({ error: `Erro ao carregar auditoria do Lumen: ${err.message}` });
+    }
+  }
+
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método não permitido. Utilize POST.' });
+    return res.status(405).json({ error: 'Método não permitido. Utilize GET ou POST.' });
   }
 
   const { question, history = [], activeProductId = null, adsOptions = {} } = req.body || {};
