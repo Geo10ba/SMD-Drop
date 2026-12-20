@@ -100,7 +100,7 @@ export const Navbar = ({
         </div>
 
         {/* Center View Mode Switcher (Visible ONLY to Factory Admin on Large Screens) */}
-        {(currentUser?.role === 'admin' || currentUser?.email?.toLowerCase() === 'geovancalado@gmail.com') && (
+        {currentUser?.role === 'admin' && (
           <div className="hidden xl:flex items-center bg-[var(--bg-surface-hover)] p-1 rounded-xl border border-[var(--border-color)] shrink-0">
             <button
               onClick={() => setViewMode('reseller')}
@@ -136,7 +136,7 @@ export const Navbar = ({
         {/* Right Actions Container */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Admin Switcher for Smaller Screens */}
-          {(currentUser?.role === 'admin' || currentUser?.email?.toLowerCase() === 'geovancalado@gmail.com') && (
+          {currentUser?.role === 'admin' && (
             <div className="xl:hidden flex items-center bg-[var(--bg-surface-hover)] p-1 rounded-lg border border-[var(--border-color)] shrink-0">
               <button
                 onClick={() => setViewMode(viewMode === 'reseller' ? 'factory' : 'reseller')}

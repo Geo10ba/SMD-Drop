@@ -32,7 +32,7 @@ export function verifyMercadoPagoSignature(req, paymentId) {
 }
 
 export default async function handler(req, res) {
-  if (req.method !== 'POST' && req.method !== 'GET') {
+  if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método não permitido.' });
   }
 
@@ -40,21 +40,22 @@ export default async function handler(req, res) {
   const { url: supabaseUrl, serviceRoleKey: supabaseKey } = getSupabaseServerConfig();
 
   try {
-    // Obter ID do pagamento notificado
-    const paymentId = req.query?.['data.id'] || req.query?.id || req.body?.data?.id || req.body?.id;
-    const topic = req.query?.type || req.query?.topic || req.body?.type || req.body?.action;
-
-    if (!paymentId || (topic && !topic.includes('payment'))) {
-      // Retorna 200 para eventos não relacionados a pagamento
-      return res.status(200).json({ received: true, ignored: true });
-    }
-
+    // Segredo de webhook é obrigatório; rejeita qualquer chamada se não estiver configurado ou sem assinatura válida
     if (!process.env.MERCADOPAGO_WEBHOOK_SECRET) {
       return res.status(500).json({ error: 'MERCADOPAGO_WEBHOOK_SECRET não configurado no servidor.' });
     }
 
+    // Obter ID do pagamento notificado
+    const paymentId = req.query?.['data.id'] || req.query?.id || req.body?.data?.id || req.body?.id;
+    const topic = req.query?.type || req.query?.topic || req.body?.type || req.body?.action;
+
     if (!verifyMercadoPagoSignature(req, paymentId)) {
       return res.status(401).json({ error: 'Assinatura do webhook Mercado Pago inválida.' });
+    }
+
+    if (!paymentId || (topic && !topic.includes('payment'))) {
+      // Retorna 200 para eventos autenticados não relacionados a pagamento
+      return res.status(200).json({ received: true, ignored: true });
     }
 
     if (!accessToken) {

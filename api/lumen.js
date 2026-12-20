@@ -295,6 +295,7 @@ export default async function handler(req, res) {
 
   const auth = await getOptionalSupabaseUser(req);
   const isAuthenticated = Boolean(auth?.user?.id);
+  const canViewWholesale = Boolean(auth?.isApprovedReseller || auth?.isAdmin);
   const sessionKey = resolveSessionKey(req, auth);
   const { url: supabaseUrl, anonKey, serviceRoleKey } = getSupabaseServerConfig();
   const readKey = serviceRoleKey || anonKey;
@@ -323,14 +324,14 @@ export default async function handler(req, res) {
         }
       }
 
-      const productTable = isAuthenticated ? 'products' : 'products_public';
-      const selectCols = isAuthenticated
+      const productTable = canViewWholesale ? 'products' : 'products_public';
+      const selectCols = canViewWholesale
         ? 'id,title,category_name,pricing_type,wholesale_price,suggested_retail_price,lead_time_days,description,image_url,images,variations,dimensions,ncm,status'
         : 'id,title,category_name,pricing_type,suggested_retail_price,lead_time_days,description,image_url,images,variations,dimensions,ncm,status';
 
       const dbProds = await fetchSupabaseJson(
         supabaseUrl,
-        isAuthenticated && serviceRoleKey ? serviceRoleKey : (auth?.token || readKey),
+        canViewWholesale && serviceRoleKey ? serviceRoleKey : readKey,
         `${productTable}?status=eq.approved&select=${encodeURIComponent(selectCols)}&limit=150`
       );
       if (Array.isArray(dbProds)) {
@@ -403,7 +404,7 @@ export default async function handler(req, res) {
     catalog,
     orders: userOrders,
     walletBalance: userWalletBalance,
-    isAuthenticated,
+    isAuthenticated: canViewWholesale,
     userName,
     activeProductId,
     adsOptions,
@@ -449,7 +450,7 @@ export default async function handler(req, res) {
     catalog,
     orders: userOrders,
     walletBalance: userWalletBalance,
-    isAuthenticated,
+    isAuthenticated: canViewWholesale,
     userName
   });
 

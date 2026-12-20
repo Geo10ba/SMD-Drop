@@ -61,4 +61,27 @@ describe('Serverless Auth & CORS Guard', () => {
     expect(res.statusCode).toBe(401);
     fetchSpy.mockRestore();
   });
+
+  it('valida papel admin exclusivamente pelo banco e nega usuário reseller', async () => {
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-test';
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/auth/v1/user')) {
+        return { ok: true, status: 200, json: async () => ({ id: 'u-1', email: 'geovancalado@gmail.com' }) };
+      }
+      return { ok: true, status: 200, json: async () => [{ role: 'reseller', status: 'aprovado' }] };
+    });
+
+    const { res } = createMockRes();
+    const result = await requireSupabaseUser(
+      { headers: { authorization: 'Bearer valid.jwt' } },
+      res,
+      { requireAdmin: true }
+    );
+
+    expect(result).toBeNull();
+    expect(res.statusCode).toBe(403);
+    fetchSpy.mockRestore();
+  });
 });

@@ -219,7 +219,7 @@ export const ResellerCatalog = ({ onOpenCart, onOpenRegister, onOpenHowItWorks }
     orders
   } = useStore();
 
-  const isAdmin = currentUser?.role === 'admin' || currentUser?.email?.toLowerCase() === 'geovancalado@gmail.com';
+  const isAdmin = currentUser?.role === 'admin';
   const displayProducts = (products || [])
     .filter(p => p && (p.status === 'approved' || p.status === 'ativo' || (!p.status && p.inStock)))
     .map(p => ({

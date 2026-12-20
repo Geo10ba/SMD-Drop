@@ -39,7 +39,7 @@ export const ResellerOrdersModal = ({ isOpen, onClose, onOpenCatalog }) => {
 
   if (!isOpen) return null;
 
-  const isAdmin = currentUser?.role === 'admin' || currentUser?.email?.toLowerCase() === 'geovancalado@gmail.com';
+  const isAdmin = currentUser?.role === 'admin';
 
   // Strict Access Separation (Prioridade 5):
   // Revendedor vê estritamente apenas os seus próprios pedidos.

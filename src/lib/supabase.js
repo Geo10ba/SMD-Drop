@@ -1,10 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 
-const DEFAULT_SUPABASE_URL = 'https://aghbrlihahygczzvxvim.supabase.co';
-// Chave Pública Anon (Segura para Frontend com RLS habilitado)
-const DEFAULT_SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFnaGJybGloYWh5Z2N6enZ4dmltIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwNDQyNDIsImV4cCI6MjEwMzYyMDI0Mn0.cYqQZVGdkcQYo4Hx_cwvFZafZ0Qf5UDqNEZH6T9roVc';
-
-// Dynamic Credentials Retrieval (From localStorage, env vars, or default active service key)
+// Credenciais carregadas exclusivamente por variáveis de ambiente (ou override explícito no painel de configuração)
 export const getSupabaseCredentials = () => {
   let customUrl = typeof window !== 'undefined' ? localStorage.getItem('smd_supabase_url') : null;
   let customKey = typeof window !== 'undefined' ? localStorage.getItem('smd_supabase_anon_key') : null;
@@ -17,14 +13,14 @@ export const getSupabaseCredentials = () => {
     }
   }
 
-  const envUrl = import.meta.env?.VITE_SUPABASE_URL || import.meta.env?.NEXT_PUBLIC_SUPABASE_URL;
-  const envKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || import.meta.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const envUrl = import.meta.env?.VITE_SUPABASE_URL || import.meta.env?.NEXT_PUBLIC_SUPABASE_URL || '';
+  const envKey = import.meta.env?.VITE_SUPABASE_ANON_KEY || import.meta.env?.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
   const isValidUrl = (u) => u && typeof u === 'string' && u.startsWith('https://') && u.includes('.supabase.');
   const isValidKey = (k) => k && typeof k === 'string' && k.length > 30 && !k.includes('sua_anon_key') && !k.includes('1740216255');
 
-  const url = isValidUrl(customUrl) ? customUrl : (isValidUrl(envUrl) ? envUrl : DEFAULT_SUPABASE_URL);
-  const key = isValidKey(customKey) ? customKey : (isValidKey(envKey) ? envKey : DEFAULT_SUPABASE_KEY);
+  const url = isValidUrl(customUrl) ? customUrl : (isValidUrl(envUrl) ? envUrl : '');
+  const key = isValidKey(customKey) ? customKey : (isValidKey(envKey) ? envKey : '');
 
   return { url, key };
 };
@@ -185,16 +181,15 @@ export const signUpWithSupabase = async ({ email, password, metadata = {} }) => 
 
     const authUser = data?.user;
     if (authUser) {
-      const isOwnerEmail = authUser.email?.toLowerCase() === 'geovancalado@gmail.com';
       const profileData = {
         id: authUser.id,
         email: authUser.email,
         name: metadata.storeName || metadata.name || authUser.email.split('@')[0],
         phone: metadata.phone || '',
         cnpj: metadata.cnpj || '',
-        role: isOwnerEmail ? 'admin' : 'reseller',
+        role: 'reseller',
         status: 'aprovado',
-        tier: isOwnerEmail ? 'Administrador' : (metadata.tier || 'Bronze'),
+        tier: metadata.tier || 'Bronze',
         wallet_balance: 0
       };
 
@@ -258,8 +253,8 @@ export const signInWithSupabase = async ({ email, password }) => {
         name: profile?.name || authUser.user_metadata?.storeName || authUser.user_metadata?.name || authUser.email.split('@')[0],
         phone: profile?.phone || authUser.user_metadata?.phone || '',
         cnpj: profile?.cnpj || authUser.user_metadata?.cnpj || '',
-        role: profile?.role || (authUser.email.toLowerCase() === 'geovancalado@gmail.com' ? 'admin' : 'reseller'),
-        status: profile?.status || 'aprovado',
+        role: profile?.role === 'admin' ? 'admin' : 'reseller',
+        status: profile?.status || 'pendente',
         tier: profile?.tier || 'Bronze',
         walletBalance: Number(profile?.wallet_balance ?? 0)
       };
@@ -362,8 +357,8 @@ export const getCurrentSupabaseUser = async () => {
       name: profile?.name || authUser.user_metadata?.storeName || authUser.email.split('@')[0],
       phone: profile?.phone || '',
       cnpj: profile?.cnpj || '',
-      role: profile?.role || (authUser.email.toLowerCase() === 'geovancalado@gmail.com' ? 'admin' : 'reseller'),
-      status: profile?.status || 'aprovado',
+      role: profile?.role === 'admin' ? 'admin' : 'reseller',
+      status: profile?.status || 'pendente',
       tier: profile?.tier || 'Bronze',
       walletBalance: Number(profile?.wallet_balance ?? 0)
     };

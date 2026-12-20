@@ -428,7 +428,7 @@ export function SmdAssistantChat() {
       }
     }
 
-    const isAdmin = currentUser?.role === 'admin' || currentUser?.email?.toLowerCase() === 'geovancalado@gmail.com';
+    const isAdmin = currentUser?.role === 'admin';
     const isFactoryAdminView = viewMode === 'factory' && isAdmin;
     const userBalanceNum = Number(currentUser?.walletBalance || walletBalance || 0).toFixed(2);
     
@@ -668,9 +668,7 @@ export function SmdAssistantChat() {
     setLoading(true);
     setEmotion("thinking");
 
-    const isAdmin =
-      currentUser?.role === "admin" ||
-      currentUser?.email?.toLowerCase() === "geovancalado@gmail.com";
+    const isAdmin = currentUser?.role === "admin";
     const isFactoryAdminView = viewMode === "factory" && isAdmin;
 
     try {
@@ -854,9 +852,7 @@ export function SmdAssistantChat() {
     setSpotlightResult(null);
     setEmotion("thinking");
 
-    const isAdmin =
-      currentUser?.role === "admin" ||
-      currentUser?.email?.toLowerCase() === "geovancalado@gmail.com";
+    const isAdmin = currentUser?.role === "admin";
     const isFactoryAdminView = viewMode === "factory" && isAdmin;
 
     try {
@@ -1023,7 +1019,7 @@ export function SmdAssistantChat() {
 
             {spotlightResult && (
               <div className="p-4 max-h-72 overflow-y-auto bg-slate-950/50 text-xs text-slate-200">
-                {renderFormattedChatText(sanitizeLumenOutputText(spotlightResult, { isFactoryAdminView: viewMode === "factory" && (currentUser?.role === "admin" || currentUser?.email?.toLowerCase() === "geovancalado@gmail.com") }))}
+                {renderFormattedChatText(sanitizeLumenOutputText(spotlightResult, { isFactoryAdminView: viewMode === "factory" && currentUser?.role === "admin" }))}
               </div>
             )}
 
@@ -1247,7 +1243,7 @@ export function SmdAssistantChat() {
               <>
                 <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-slate-950/50">
                   {messages.map((m, idx) => {
-                    const isAdminRole = currentUser?.role === "admin" || currentUser?.email?.toLowerCase() === "geovancalado@gmail.com";
+                    const isAdminRole = currentUser?.role === "admin";
                     const isFactoryView = viewMode === "factory" && isAdminRole;
                     const trustedParsed = m.role === "assistant" && m.allowActions
                       ? parseLumenActions(m.content)

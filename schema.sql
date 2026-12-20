@@ -245,20 +245,28 @@ ALTER TABLE order_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE company_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wallet_transactions ENABLE ROW LEVEL SECURITY;
 
--- 2. FUNÇÃO AUXILIAR: VERIFICA SE O USUÁRIO LOGADO É ADMIN DA FÁBRICA
+-- 2. FUNÇÕES AUXILIARES: VERIFICAM PAPEL NO BANCO (SEM E-MAIL HARDCODED)
 CREATE OR REPLACE FUNCTION is_admin()
 RETURNS BOOLEAN AS $$
 BEGIN
-    RETURN (
-        (auth.jwt() ->> 'email') = 'geovancalado@gmail.com'
-        OR EXISTS (
-            SELECT 1 FROM users
-            WHERE (id = auth.uid()::text OR email = (auth.jwt() ->> 'email'))
-            AND role = 'admin'
-        )
+    RETURN EXISTS (
+        SELECT 1 FROM users
+        WHERE (id = auth.uid()::text OR LOWER(email) = LOWER(COALESCE(auth.jwt() ->> 'email', '')))
+          AND role = 'admin'
     );
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+CREATE OR REPLACE FUNCTION is_approved_reseller()
+RETURNS BOOLEAN AS $$
+BEGIN
+    RETURN EXISTS (
+        SELECT 1 FROM users
+        WHERE (id = auth.uid()::text OR LOWER(email) = LOWER(COALESCE(auth.jwt() ->> 'email', '')))
+          AND (role = 'admin' OR (role = 'reseller' AND status = 'aprovado'))
+    );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
 -- 3. POLÍTICAS PARA A TABELA: USERS
 DROP POLICY IF EXISTS "users_read_policy" ON users;
@@ -319,21 +327,21 @@ CREATE POLICY "users_delete_policy" ON users
     USING (is_admin());
 
 -- 4. POLÍTICAS PARA A TABELA: PRODUCTS
--- Base table restringe wholesale_price/price_per_m2 a usuários autenticados (revendedores/admin).
--- Visitantes anônimos consultam a view segura products_public.
+-- Base table restringe wholesale_price/price_per_m2 exclusivamente a revendedores APROVADOS ou admin.
+-- Visitantes anônimos e contas não aprovadas consultam apenas a view segura products_public.
 DROP POLICY IF EXISTS "products_select_policy" ON products;
 CREATE POLICY "products_select_policy" ON products
     FOR SELECT
     TO authenticated
-    USING (status = 'approved' OR is_admin());
+    USING ((status = 'approved' AND is_approved_reseller()) OR is_admin());
 
 DROP POLICY IF EXISTS "products_insert_policy" ON products;
 CREATE POLICY "products_insert_policy" ON products
     FOR INSERT
     TO authenticated
     WITH CHECK (
-        is_admin() 
-        OR status = 'pending_approval'
+        is_admin()
+        OR (is_approved_reseller() AND status = 'pending_approval')
     );
 
 DROP POLICY IF EXISTS "products_admin_modify_policy" ON products;
@@ -342,7 +350,7 @@ CREATE POLICY "products_admin_modify_policy" ON products
     TO authenticated
     USING (is_admin());
 
--- View pública segura: oculta wholesale_price, price_per_m2 e wholesalePrice das variações para anônimos
+-- View pública segura: oculta wholesale_price, price_per_m2 e wholesalePrice/wholesale_price das variações
 CREATE OR REPLACE VIEW products_public AS
 SELECT
     p.id,
@@ -363,7 +371,7 @@ SELECT
     p.ean,
     p.status,
     COALESCE((
-        SELECT jsonb_agg(v - 'wholesalePrice')
+        SELECT jsonb_agg(v - 'wholesalePrice' - 'wholesale_price')
         FROM jsonb_array_elements(COALESCE(p.variations, '[]'::jsonb)) AS v
     ), '[]'::jsonb) AS variations,
     p.images,
@@ -393,13 +401,13 @@ CREATE POLICY "orders_select_policy" ON orders
         OR auth.role() = 'service_role'
     );
 
+-- Criação de pedidos por revendedores acontece EXCLUSIVAMENTE via RPC transacional create_reseller_order
 DROP POLICY IF EXISTS "orders_insert_policy" ON orders;
 CREATE POLICY "orders_insert_policy" ON orders
     FOR INSERT
     WITH CHECK (
-        reseller_email = (auth.jwt() ->> 'email')
-        OR user_id = auth.uid()::text
-        OR is_admin()
+        is_admin()
+        OR auth.role() = 'service_role'
     );
 
 DROP POLICY IF EXISTS "orders_update_policy" ON orders;
@@ -491,8 +499,8 @@ DECLARE
     v_email TEXT;
     v_balance NUMERIC;
 BEGIN
-    IF auth.uid() IS NULL THEN
-        RAISE EXCEPTION 'Usuário não autenticado';
+    IF NOT (current_setting('role', true) = 'service_role' OR is_admin()) THEN
+        RAISE EXCEPTION 'Débito direto não permitido; utilize create_reseller_order.';
     END IF;
     IF p_amount IS NULL OR p_amount <= 0 THEN
         RAISE EXCEPTION 'Valor inválido';
@@ -528,14 +536,15 @@ DROP POLICY IF EXISTS "categories_admin_policy" ON categories;
 CREATE POLICY "categories_admin_policy" ON categories FOR ALL USING (is_admin());
 
 DROP POLICY IF EXISTS "materials_select_policy" ON materials;
+-- Tabela base materials (contém factory_cost_per_m2): leitura EXCLUSIVA de admin!
 CREATE POLICY "materials_select_policy" ON materials
     FOR SELECT
     TO authenticated
-    USING (auth.uid() IS NOT NULL);
+    USING (is_admin());
 DROP POLICY IF EXISTS "materials_admin_policy" ON materials;
 CREATE POLICY "materials_admin_policy" ON materials FOR ALL USING (is_admin());
 
--- View pública de materiais: omite factory_cost_per_m2 e wholesale_price_per_m2 de anônimos
+-- View pública de materiais: omite factory_cost_per_m2, wholesale_price_per_m2 e estoque interno
 CREATE OR REPLACE VIEW materials_public AS
 SELECT
     id,
@@ -545,12 +554,27 @@ SELECT
     lead_time_days,
     description,
     is_custom_edited,
-    stock_m2,
-    min_stock_m2,
     created_at
 FROM materials;
 
 GRANT SELECT ON materials_public TO anon, authenticated;
+
+-- View para revendedor aprovado (sem factory_cost_per_m2 e sem estoque interno)
+CREATE OR REPLACE VIEW materials_reseller AS
+SELECT
+    id,
+    name,
+    wholesale_price_per_m2,
+    suggested_price_per_m2,
+    style,
+    lead_time_days,
+    description,
+    is_custom_edited,
+    created_at
+FROM materials
+WHERE is_approved_reseller() OR is_admin();
+
+GRANT SELECT ON materials_reseller TO authenticated;
 
 -- 9. POLÍTICAS PARA: COMPANY_SETTINGS
 DROP POLICY IF EXISTS "company_settings_select_policy" ON company_settings;
@@ -715,7 +739,10 @@ BEGIN
         );
     END LOOP;
 
-    v_shipping := GREATEST(0, ROUND(COALESCE(p_shipping_total, 0)::NUMERIC, 2));
+    v_shipping := CASE
+        WHEN LOWER(COALESCE(p_dispatch_mode, 'marketplace_label')) = 'marketplace_label' THEN 0
+        ELSE GREATEST(0, ROUND(COALESCE(p_shipping_total, 0)::NUMERIC, 2))
+    END;
     v_base_total := ROUND((v_wholesale_total + v_shipping)::NUMERIC, 2);
     v_is_wallet := LOWER(COALESCE(p_payment_method, '')) LIKE '%wallet%' OR LOWER(COALESCE(p_payment_method, '')) LIKE '%carteira%';
     v_is_mp := LOWER(COALESCE(p_payment_method, '')) LIKE '%mercado pago%' OR LOWER(COALESCE(p_payment_method, '')) = 'mercadopago';
@@ -871,6 +898,7 @@ CREATE POLICY "private_docs_owner_insert" ON storage.objects
     FOR INSERT TO authenticated
     WITH CHECK (
         bucket_id IN ('labels', 'vectors')
+        AND (is_approved_reseller() OR is_admin())
         AND ((storage.foldername(name))[1] = auth.uid()::text OR is_admin())
     );
 

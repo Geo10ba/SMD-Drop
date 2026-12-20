@@ -77,11 +77,61 @@ export default async function handler(req, res) {
     return;
   }
 
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método não permitido. Utilize POST.' });
+  if (req.method === 'GET') {
+    const auth = await requireSupabaseUser(req, res, { requireApprovedReseller: true });
+    if (!auth) return;
+
+    const { url: SUPABASE_URL, serviceRoleKey: SERVICE_KEY } = getSupabaseServerConfig();
+    if (!SUPABASE_URL || !SERVICE_KEY) {
+      return res.status(500).json({ error: 'SUPABASE_SERVICE_ROLE_KEY não configurada no servidor.' });
+    }
+
+    let bucket = '';
+    let objectPath = '';
+    try {
+      const parsed = new URL(req.url || '/', 'http://localhost');
+      bucket = String(parsed.searchParams.get('bucket') || '').trim();
+      objectPath = String(parsed.searchParams.get('path') || '').trim();
+    } catch {
+      return res.status(400).json({ error: 'Parâmetros inválidos.' });
+    }
+
+    if (bucket !== 'labels' && bucket !== 'vectors') {
+      return res.status(400).json({ error: 'URL assinada permitida apenas para labels ou vectors.' });
+    }
+
+    if (!objectPath || objectPath.includes('..') || objectPath.startsWith('/')) {
+      return res.status(400).json({ error: 'Caminho de arquivo inválido.' });
+    }
+
+    const isOwnerPath = objectPath.startsWith(`${auth.user.id}/`);
+    if (!auth.isAdmin && !isOwnerPath) {
+      return res.status(403).json({ error: 'Acesso negado ao documento de outro usuário.' });
+    }
+
+    const adminSupabase = createClient(SUPABASE_URL, SERVICE_KEY);
+    const { data: signedData, error: signErr } = await adminSupabase.storage
+      .from(bucket)
+      .createSignedUrl(objectPath, 3600);
+
+    if (signErr || !signedData?.signedUrl) {
+      return res.status(500).json({ error: 'Não foi possível gerar URL assinada.' });
+    }
+
+    return res.status(200).json({
+      success: true,
+      url: signedData.signedUrl,
+      path: objectPath,
+      bucket,
+      expiresIn: 3600
+    });
   }
 
-  const auth = await requireSupabaseUser(req, res);
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Método não permitido. Utilize GET ou POST.' });
+  }
+
+  const auth = await requireSupabaseUser(req, res, { requireApprovedReseller: true });
   if (!auth) return;
 
   const { url: SUPABASE_URL, serviceRoleKey: SERVICE_KEY } = getSupabaseServerConfig();
@@ -99,6 +149,10 @@ export default async function handler(req, res) {
 
     if (targetBucket === 'product-images' && !auth.isAdmin) {
       return res.status(403).json({ error: 'Apenas administradores podem publicar imagens no catálogo.' });
+    }
+
+    if ((targetBucket === 'labels' || targetBucket === 'vectors') && !auth.isAdmin && auth.role !== 'reseller') {
+      return res.status(403).json({ error: 'Papel de usuário sem permissão para envio de documentos.' });
     }
 
     if (!fileBase64 || typeof fileBase64 !== 'string') {

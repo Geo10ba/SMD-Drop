@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { verifyMercadoPagoSignature } from '../../mercadopago/webhook.js';
+import mpWebhookHandler from '../../mercadopago/webhook.js';
+import interWebhookHandler, { verifyBancoInterWebhookSignature } from '../../banco-inter/webhook.js';
 import { detectSafeFileSignature } from '../../storage/upload-image.js';
+import uploadHandler from '../../storage/upload-image.js';
 
 describe('Webhooks & Storage Security Helpers', () => {
   const originalSecret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
@@ -74,5 +77,82 @@ describe('Webhooks & Storage Security Helpers', () => {
     // Binário arbitrário e SVG com script devem ser rejeitados
     expect(detectSafeFileSignature(fakeExecutable, 'vectors')).toBeNull();
     expect(detectSafeFileSignature(xssSvg, 'vectors')).toBeNull();
+  });
+
+  it('rejeita webhook Banco Inter e Mercado Pago sem assinatura válida (segredo obrigatório)', async () => {
+    const prevInter = process.env.BANCO_INTER_WEBHOOK_SECRET;
+    delete process.env.BANCO_INTER_WEBHOOK_SECRET;
+    expect(verifyBancoInterWebhookSignature({ headers: {}, body: { txid: 'TX1' } })).toBe(false);
+
+    const mockRes = () => {
+      const r = {
+        statusCode: 200,
+        body: null,
+        setHeader() {},
+        status(c) {
+          r.statusCode = c;
+          return r;
+        },
+        json(b) {
+          r.body = b;
+          return r;
+        }
+      };
+      return r;
+    };
+
+    const res500 = mockRes();
+    await interWebhookHandler({ method: 'POST', headers: {}, body: { txid: 'TX1' } }, res500);
+    expect(res500.statusCode).toBe(500);
+
+    process.env.BANCO_INTER_WEBHOOK_SECRET = 'inter-secret-xyz';
+    const payload = JSON.stringify({ txid: 'TX1', valor: '50.00', status: 'CONCLUIDA' });
+    const sig = crypto.createHmac('sha256', 'inter-secret-xyz').update(payload).digest('hex');
+
+    expect(
+      verifyBancoInterWebhookSignature({ headers: { 'x-inter-signature': sig }, rawBody: payload, body: JSON.parse(payload) })
+    ).toBe(true);
+    expect(
+      verifyBancoInterWebhookSignature({ headers: { 'x-inter-signature': 'assinatura-falsa' }, rawBody: payload, body: JSON.parse(payload) })
+    ).toBe(false);
+
+    const resMp401 = mockRes();
+    await mpWebhookHandler({ method: 'POST', headers: {}, query: {}, body: { id: '123', type: 'payment' } }, resMp401);
+    expect(resMp401.statusCode).toBe(401);
+
+    if (prevInter === undefined) delete process.env.BANCO_INTER_WEBHOOK_SECRET;
+    else process.env.BANCO_INTER_WEBHOOK_SECRET = prevInter;
+  });
+
+  it('bloqueia acesso a upload/URL assinada de labels e vectors para revendedor não aprovado ou arquivo de terceiro', async () => {
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-test';
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('/auth/v1/user')) {
+        return { ok: true, status: 200, json: async () => ({ id: 'user-pendente', email: 'pendente@loja.com' }) };
+      }
+      return { ok: true, status: 200, json: async () => [{ role: 'reseller', status: 'pendente' }] };
+    });
+
+    const r1 = {
+      statusCode: 200,
+      body: null,
+      setHeader() {},
+      status(c) {
+        r1.statusCode = c;
+        return r1;
+      },
+      json(b) {
+        r1.body = b;
+        return r1;
+      }
+    };
+    await uploadHandler(
+      { method: 'GET', url: '/api/storage/upload-image?bucket=labels&path=outro-user/etiqueta.pdf', headers: { authorization: 'Bearer ok.jwt' } },
+      r1
+    );
+    expect(r1.statusCode).toBe(403);
+    fetchSpy.mockRestore();
   });
 });

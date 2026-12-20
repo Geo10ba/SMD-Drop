@@ -1,8 +1,8 @@
-import { applyCors, requireSupabaseUser } from '../_lib/auth.js';
+import { applyCors, getSupabaseServerConfig, requireSupabaseUser } from '../_lib/auth.js';
 
 /**
  * Vercel Serverless Function: Criação Segura de Preferência no Mercado Pago
- * Mantém o ACCESS_TOKEN protegido no servidor, longe do navegador.
+ * Mantém o ACCESS_TOKEN protegido no servidor e usa o total autoritativo do pedido no banco.
  */
 
 export default async function handler(req, res) {
@@ -17,21 +17,53 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Método não permitido. Utilize POST.' });
   }
 
-  const auth = await requireSupabaseUser(req, res);
+  const auth = await requireSupabaseUser(req, res, { requireApprovedReseller: true });
   if (!auth) return;
 
   const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN || '';
+  const { url: supabaseUrl, serviceRoleKey } = getSupabaseServerConfig();
 
   if (!accessToken) {
-    return res.status(500).json({ 
-      error: 'MERCADOPAGO_ACCESS_TOKEN não configurado nas variáveis de ambiente do servidor.' 
+    return res.status(500).json({
+      error: 'MERCADOPAGO_ACCESS_TOKEN não configurado nas variáveis de ambiente do servidor.'
     });
   }
 
   try {
-    const payload = req.body;
-    if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
-      return res.status(400).json({ error: 'Payload inválido: lista de itens obrigatória.' });
+    const payload = req.body || {};
+    const externalRef = String(payload.external_reference || '').trim();
+    if (!externalRef) {
+      return res.status(400).json({ error: 'external_reference do pedido é obrigatório.' });
+    }
+    if (!supabaseUrl || !serviceRoleKey) {
+      return res.status(500).json({ error: 'Configuração de servidor ausente para validar pedido.' });
+    }
+
+    const orderId = externalRef.replace(/^order-/, '').replace(/^ORD-MP-/, 'ORD-');
+    const ordRes = await fetch(
+      `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&select=id,user_id,reseller_email,total&limit=1`,
+      {
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`
+        }
+      }
+    );
+    const ordRows = ordRes.ok ? await ordRes.json() : [];
+    const order = Array.isArray(ordRows) ? ordRows[0] : null;
+    if (!order) {
+      return res.status(404).json({ error: 'Pedido não encontrado.' });
+    }
+    const isOwner =
+      order.user_id === auth.user.id ||
+      (order.reseller_email && auth.user.email && order.reseller_email.toLowerCase() === auth.user.email.toLowerCase());
+    if (!isOwner && !auth.isAdmin) {
+      return res.status(403).json({ error: 'Acesso negado ao pagamento deste pedido.' });
+    }
+
+    const serverTotal = Number(Number(order.total || 0).toFixed(2));
+    if (!Number.isFinite(serverTotal) || serverTotal <= 0) {
+      return res.status(400).json({ error: 'Total do pedido inválido no servidor.' });
     }
 
     const host = req.headers.host || 'smddrop.com.br';
@@ -39,15 +71,17 @@ export default async function handler(req, res) {
     const origin = `${protocol}://${host}`;
 
     const bodyPayload = {
-      items: payload.items.map((item) => ({
-        title: String(item.title || 'Produto SMD Drop'),
-        quantity: Number(item.quantity) || 1,
-        currency_id: 'BRL',
-        unit_price: Number(Number(item.unit_price).toFixed(2)),
-      })),
+      items: [
+        {
+          title: `Pedido SMD Drop #${order.id}`,
+          quantity: 1,
+          currency_id: 'BRL',
+          unit_price: serverTotal,
+        }
+      ],
       payer: {
         name: payload.payer?.name || 'Revendedor SMD Drop',
-        email: payload.payer?.email || 'revendedor@smddrop.com.br',
+        email: auth.user.email || payload.payer?.email || 'revendedor@smddrop.com.br',
       },
       back_urls: {
         success: `${origin}/#pedidos?status=success`,
@@ -56,7 +90,7 @@ export default async function handler(req, res) {
       },
       auto_return: 'approved',
       notification_url: `${origin}/api/mercadopago/webhook`,
-      external_reference: payload.external_reference || `order-${Date.now()}`,
+      external_reference: order.id,
     };
 
     const mpResponse = await fetch('https://api.mercadopago.com/checkout/preferences', {

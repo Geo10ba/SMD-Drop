@@ -127,24 +127,14 @@ export async function checkBancoInterPixStatus(txid) {
     // Em ambiente de teste/local
   }
 
-  // Verificar se foi marcado como pago localmente ou via broadcast
-  if (typeof window !== 'undefined') {
-    const localConfirmed = window.localStorage.getItem(`smd_inter_paid_${txid}`);
-    if (localConfirmed === 'true') {
-      return { status: 'CONCLUIDA', paidAt: new Date().toISOString() };
-    }
-  }
-
   return { status: 'PENDENTE' };
 }
 
 /**
- * Marca uma transação como confirmada (para testes ou simulação pelo operador)
+ * Simulação local desativada por segurança — confirmações ocorrem somente via webhook assinado do Banco Inter.
  */
-export function simulateBancoInterPaymentConfirmation(txid) {
-  if (typeof window !== 'undefined' && txid) {
-    window.localStorage.setItem(`smd_inter_paid_${txid}`, 'true');
-  }
+export function simulateBancoInterPaymentConfirmation() {
+  return false;
 }
 
 /**

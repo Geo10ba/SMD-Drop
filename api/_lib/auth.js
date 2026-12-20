@@ -22,8 +22,7 @@ export function getSupabaseServerConfig() {
     process.env.SUPABASE_PUBLISHABLE_KEY ||
     '';
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '';
-  const adminEmail = (process.env.ADMIN_EMAIL || 'geovancalado@gmail.com').trim().toLowerCase();
-  return { url, anonKey, serviceRoleKey, adminEmail };
+  return { url, anonKey, serviceRoleKey };
 }
 
 export function applyCors(req, res, methods = 'GET,OPTIONS,POST') {
@@ -48,11 +47,51 @@ export function applyCors(req, res, methods = 'GET,OPTIONS,POST') {
   );
 }
 
+async function resolveDbUserRoleAndStatus({ url, apiKey, serviceRoleKey, token, userId }) {
+  const restKey = serviceRoleKey || apiKey;
+  const bearer = serviceRoleKey || token;
+  let role = 'reseller';
+  let status = 'pendente';
+
+  if (!url || !restKey || !userId) {
+    return { role, status, isAdmin: false, isApprovedReseller: false };
+  }
+
+  try {
+    const roleRes = await fetch(
+      `${url}/rest/v1/users?id=eq.${encodeURIComponent(userId)}&select=role,status&limit=1`,
+      {
+        headers: {
+          apikey: restKey,
+          Authorization: `Bearer ${bearer}`,
+        },
+      }
+    );
+    if (roleRes.ok) {
+      const rows = await roleRes.json();
+      if (Array.isArray(rows) && rows[0]) {
+        role = rows[0].role === 'admin' ? 'admin' : 'reseller';
+        status = String(rows[0].status || 'pendente').toLowerCase();
+      }
+    }
+  } catch {
+    // Falha fechada: nunca promove para admin ou aprovado por fallback
+  }
+
+  const isAdmin = role === 'admin';
+  const isApprovedReseller = isAdmin || (role === 'reseller' && status === 'aprovado');
+  return { role, status, isAdmin, isApprovedReseller };
+}
+
 /**
- * Valida o token Bearer JWT emitido pelo Supabase Auth.
- * Retorna { user, token, isAdmin } ou envia HTTP 401/403 e retorna null.
+ * Valida o token Bearer JWT emitido pelo Supabase Auth e resolve papel/status reais no banco.
+ * Retorna { user, token, role, status, isAdmin, isApprovedReseller } ou envia HTTP 401/403 e retorna null.
  */
-export async function requireSupabaseUser(req, res, { requireAdmin = false } = {}) {
+export async function requireSupabaseUser(
+  req,
+  res,
+  { requireAdmin = false, requireApprovedReseller = false } = {}
+) {
   const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
@@ -61,7 +100,7 @@ export async function requireSupabaseUser(req, res, { requireAdmin = false } = {
     return null;
   }
 
-  const { url, anonKey, serviceRoleKey, adminEmail } = getSupabaseServerConfig();
+  const { url, anonKey, serviceRoleKey } = getSupabaseServerConfig();
   const apiKey = serviceRoleKey || anonKey;
 
   if (!url || !apiKey) {
@@ -89,36 +128,25 @@ export async function requireSupabaseUser(req, res, { requireAdmin = false } = {
       return null;
     }
 
-    let isAdmin = (user.email || '').toLowerCase() === adminEmail;
+    const access = await resolveDbUserRoleAndStatus({
+      url,
+      apiKey,
+      serviceRoleKey,
+      token,
+      userId: user.id,
+    });
 
-    if (!isAdmin && serviceRoleKey) {
-      try {
-        const roleRes = await fetch(
-          `${url}/rest/v1/users?id=eq.${encodeURIComponent(user.id)}&select=role`,
-          {
-            headers: {
-              apikey: serviceRoleKey,
-              Authorization: `Bearer ${serviceRoleKey}`,
-            },
-          }
-        );
-        if (roleRes.ok) {
-          const rows = await roleRes.json();
-          if (Array.isArray(rows) && rows[0]?.role === 'admin') {
-            isAdmin = true;
-          }
-        }
-      } catch {
-        // Fallback para verificação por e-mail
-      }
-    }
-
-    if (requireAdmin && !isAdmin) {
+    if (requireAdmin && !access.isAdmin) {
       res.status(403).json({ error: 'Acesso negado. Operação restrita ao administrador da fábrica.' });
       return null;
     }
 
-    return { user, token, isAdmin };
+    if (requireApprovedReseller && !access.isApprovedReseller) {
+      res.status(403).json({ error: 'Acesso restrito a revendedores aprovados ou administradores.' });
+      return null;
+    }
+
+    return { user, token, ...access };
   } catch (err) {
     res.status(500).json({ error: `Erro ao validar autenticação: ${err.message}` });
     return null;
@@ -127,14 +155,14 @@ export async function requireSupabaseUser(req, res, { requireAdmin = false } = {
 
 /**
  * Resolve o usuário Supabase caso haja Bearer token válido no header, sem rejeitar visitantes anônimos.
- * Retorna { user, token, isAdmin } ou null quando não autenticado ou token inválido.
+ * Retorna { user, token, role, status, isAdmin, isApprovedReseller } ou null.
  */
 export async function getOptionalSupabaseUser(req) {
   const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   if (!token) return null;
 
-  const { url, anonKey, serviceRoleKey, adminEmail } = getSupabaseServerConfig();
+  const { url, anonKey, serviceRoleKey } = getSupabaseServerConfig();
   const apiKey = serviceRoleKey || anonKey;
   if (!url || !apiKey) return null;
 
@@ -150,30 +178,15 @@ export async function getOptionalSupabaseUser(req) {
     const user = await userRes.json();
     if (!user || !user.id) return null;
 
-    let isAdmin = (user.email || '').toLowerCase() === adminEmail;
-    if (!isAdmin && serviceRoleKey) {
-      try {
-        const roleRes = await fetch(
-          `${url}/rest/v1/users?id=eq.${encodeURIComponent(user.id)}&select=role`,
-          {
-            headers: {
-              apikey: serviceRoleKey,
-              Authorization: `Bearer ${serviceRoleKey}`,
-            },
-          }
-        );
-        if (roleRes.ok) {
-          const rows = await roleRes.json();
-          if (Array.isArray(rows) && rows[0]?.role === 'admin') {
-            isAdmin = true;
-          }
-        }
-      } catch {
-        // Ignora erro de consulta auxiliar
-      }
-    }
+    const access = await resolveDbUserRoleAndStatus({
+      url,
+      apiKey,
+      serviceRoleKey,
+      token,
+      userId: user.id,
+    });
 
-    return { user, token, isAdmin };
+    return { user, token, ...access };
   } catch {
     return null;
   }

@@ -42,7 +42,7 @@ function MainApp() {
     closeMagicImport 
   } = useStore();
 
-  const isAdmin = currentUser?.role === 'admin' || currentUser?.email?.toLowerCase() === 'geovancalado@gmail.com';
+  const isAdmin = currentUser?.role === 'admin';
 
   const initialRoute = React.useMemo(() => parseHashRoute(), []);
 

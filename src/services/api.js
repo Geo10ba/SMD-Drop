@@ -33,8 +33,10 @@ export const apiService = {
   async fetchProducts() {
     const client = getSupabaseClient();
     if (client) {
+      const { data: { session } } = await client.auth.getSession();
+      const source = session?.user ? 'products' : 'products_public';
       const { data, error } = await client
-        .from('products')
+        .from(source)
         .select('*')
         .order('created_at', { ascending: false });
 
@@ -47,8 +49,10 @@ export const apiService = {
   async fetchMaterials() {
     const client = getSupabaseClient();
     if (client) {
+      const { data: { session } } = await client.auth.getSession();
+      const source = session?.user ? 'materials_reseller' : 'materials_public';
       const { data, error } = await client
-        .from('materials')
+        .from(source)
         .select('*')
         .order('name', { ascending: true });
 
@@ -57,18 +61,25 @@ export const apiService = {
     return null;
   },
 
-  // --- PEDIDOS & EXPEDIÇÃO ---
+  // --- PEDIDOS & EXPEDIÇÃO (transacional via RPC no servidor) ---
   async submitOrder(orderData) {
     const client = getSupabaseClient();
     if (client) {
-      const { data, error } = await client
-        .from('orders')
-        .insert([orderData])
-        .select();
+      const { data, error } = await client.rpc('create_reseller_order', {
+        p_items: orderData.items || [],
+        p_dispatch_mode: orderData.dispatchMode || 'marketplace_label',
+        p_marketplace: orderData.marketplace || null,
+        p_label_pdf_url: orderData.labelPdf || null,
+        p_vector_file_url: orderData.vectorFileUrl || null,
+        p_shipping_total: Number(orderData.shippingTotal) || 0,
+        p_payment_method: orderData.paymentMethod || 'pix',
+        p_fiscal_data: orderData.fiscalData || null,
+        p_notes: orderData.notes || null
+      });
 
       if (error) throw error;
-      return { success: true, orderId: data[0].id };
+      return { success: true, orderId: data?.order?.id };
     }
-    return { success: true, orderId: 'ORD-' + Date.now() };
+    throw new Error('Supabase não configurado para criar pedidos.');
   }
 };

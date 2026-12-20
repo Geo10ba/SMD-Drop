@@ -128,8 +128,8 @@ export const StoreProvider = ({ children }) => {
     }
   };
 
-  // Admin Auth State & Persistence
-  const [adminEmail, setAdminEmail] = useState('geovancalado@gmail.com');
+  // Admin Auth State (papel validado estritamente pelo banco via currentUser.role)
+  const [adminEmail, setAdminEmail] = useState('');
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(() => {
     if (typeof window !== 'undefined') {
       const h = window.location.hash || '';
@@ -873,9 +873,7 @@ export const StoreProvider = ({ children }) => {
       return false;
     }
 
-    const isAllowedAdmin =
-      res.user.role === 'admin' ||
-      (res.user.email || '').toLowerCase() === adminEmail.toLowerCase();
+    const isAllowedAdmin = res.user.role === 'admin';
 
     if (!isAllowedAdmin) {
       await signOutWithSupabase().catch(() => {});
@@ -983,9 +981,7 @@ export const StoreProvider = ({ children }) => {
       }
 
       const authenticatedUser = res.user;
-      const isAdminUser =
-        authenticatedUser.role === 'admin' ||
-        (authenticatedUser.email || '').toLowerCase() === adminEmail.toLowerCase();
+      const isAdminUser = authenticatedUser.role === 'admin';
 
       setCurrentUser(authenticatedUser);
       if (authenticatedUser.walletBalance !== undefined) {
@@ -1083,9 +1079,7 @@ export const StoreProvider = ({ children }) => {
     const cloudUser = await getCurrentSupabaseUser();
     if (cloudUser) {
       setCurrentUser(cloudUser);
-      const isAdminUser =
-        cloudUser.role === 'admin' ||
-        (cloudUser.email || '').toLowerCase() === adminEmail.toLowerCase();
+      const isAdminUser = cloudUser.role === 'admin';
       setViewMode(isAdminUser ? 'factory' : 'reseller');
     }
     showNotification('🔐 Senha redefinida com sucesso! Você já está autenticado.', 'success');
@@ -1315,18 +1309,28 @@ export const StoreProvider = ({ children }) => {
           });
         }
 
-        // 2. Fetch Products from Supabase (usa view segura products_public quando deslogado)
-        const primaryProductsSource = cloudUser ? 'products' : 'products_public';
-        let { data: dbProducts, error: prodErr } = await client.from(primaryProductsSource).select('*');
-        if (prodErr && primaryProductsSource === 'products_public') {
-          const fallbackRes = await client.from('products').select('*');
-          dbProducts = fallbackRes.data;
-          prodErr = fallbackRes.error;
-        }
+        // 2. Fetch Products from Supabase (somente revendedor aprovado ou admin acessam wholesale_price)
+        const isAdminUser = cloudUser?.role === 'admin';
+        const isApprovedResellerOrAdmin = Boolean(
+          cloudUser && (isAdminUser || (cloudUser.role === 'reseller' && cloudUser.status === 'aprovado'))
+        );
+        const primaryProductsSource = isApprovedResellerOrAdmin ? 'products' : 'products_public';
+        const { data: dbProducts, error: prodErr } = await client.from(primaryProductsSource).select('*');
         if (!prodErr && Array.isArray(dbProducts)) {
           // O banco Supabase é a fonte da verdade: nunca ressuscita produtos do localStorage ausentes no banco
           const finalProducts = dbProducts
-            .map((p) => deserializeProductFromSupabase(p))
+            .map((p) => {
+              const parsed = deserializeProductFromSupabase(p);
+              if (isApprovedResellerOrAdmin) return parsed;
+              return {
+                ...parsed,
+                wholesalePrice: 0,
+                pricePerM2: 0,
+                variations: Array.isArray(parsed.variations)
+                  ? parsed.variations.map(({ wholesalePrice: _wp, wholesale_price: _wps, ...rest }) => rest)
+                  : []
+              };
+            })
             .filter((p) => !pendingDeleteIdsRef.current.has(p.id));
           setProductsState(finalProducts);
           if (typeof window !== 'undefined') {
@@ -1469,13 +1473,17 @@ export const StoreProvider = ({ children }) => {
           }
         }
 
-        // 5. Fetch Materials from Supabase (usa view segura materials_public quando deslogado)
-        const primaryMaterialsSource = cloudUser ? 'materials' : 'materials_public';
+        // 5. Fetch Materials from Supabase (tabela materials restrita a admin; revendedor lê materials_reseller; visitante lê materials_public)
+        const primaryMaterialsSource = isAdminUser
+          ? 'materials'
+          : isApprovedResellerOrAdmin
+            ? 'materials_reseller'
+            : 'materials_public';
         let { data: dbMaterials, error: matErr } = await client.from(primaryMaterialsSource).select('*');
-        if (matErr && primaryMaterialsSource === 'materials_public') {
-          const fallbackMatRes = await client.from('materials').select('*');
-          dbMaterials = fallbackMatRes.data;
-          matErr = fallbackMatRes.error;
+        if (matErr && primaryMaterialsSource === 'materials_reseller') {
+          const publicMatRes = await client.from('materials_public').select('*');
+          dbMaterials = publicMatRes.data;
+          matErr = publicMatRes.error;
         }
         if (!matErr && dbMaterials && dbMaterials.length > 0) {
           const normalizedMatsRaw = dbMaterials.map((m) => {
@@ -1484,9 +1492,9 @@ export const StoreProvider = ({ children }) => {
               return {
                 id: 'mat-mdf-cru',
                 name: 'MDF 6mm',
-                factoryCostPerM2: cloudUser?.role === 'admin' ? 69.44 : 0,
-                wholesalePricePerM2: cloudUser ? 115.00 : 0,
-                suggestedPricePerM2: 180.00,
+                factoryCostPerM2: isAdminUser ? Number(m.factory_cost_per_m2 ?? 69.44) : 0,
+                wholesalePricePerM2: isApprovedResellerOrAdmin ? Number(m.wholesale_price_per_m2 ?? 115.00) : 0,
+                suggestedPricePerM2: Number(m.suggested_price_per_m2 ?? 180.00),
                 style: 'madeira',
                 leadTimeDays: 2,
                 description: 'MDF 6mm Industrial (Chapa 1800x1200mm a R$ 150). Padrão Gestor Pro CNC.',
@@ -1497,9 +1505,9 @@ export const StoreProvider = ({ children }) => {
               return {
                 id: 'mat-mdf-pvc-pintado',
                 name: 'MDF 6mm ou PVC Pintado',
-                factoryCostPerM2: cloudUser?.role === 'admin' ? 94.44 : 0,
-                wholesalePricePerM2: cloudUser ? 155.00 : 0,
-                suggestedPricePerM2: 295.00,
+                factoryCostPerM2: isAdminUser ? Number(m.factory_cost_per_m2 ?? 94.44) : 0,
+                wholesalePricePerM2: isApprovedResellerOrAdmin ? Number(m.wholesale_price_per_m2 ?? 155.00) : 0,
+                suggestedPricePerM2: Number(m.suggested_price_per_m2 ?? 295.00),
                 style: 'preto',
                 leadTimeDays: 3,
                 description: 'Personalizado com pintura laca/esmalte e acabamento fosco ou brilhante.',
@@ -1510,23 +1518,25 @@ export const StoreProvider = ({ children }) => {
             const match = defaultInitialMaterials.find(
               (d) => d.id === m.id || d.name?.toLowerCase() === (m.name || '').toLowerCase()
             );
-            let cost = m.factory_cost_per_m2 !== null && m.factory_cost_per_m2 !== undefined ? Number(m.factory_cost_per_m2) : 0;
+            let cost = isAdminUser && m.factory_cost_per_m2 !== null && m.factory_cost_per_m2 !== undefined ? Number(m.factory_cost_per_m2) : 0;
             const isCustom = Boolean(m.is_custom_edited || m.isCustomEdited);
-            if (!isCustom && match && cloudUser?.role === 'admin') {
+            if (!isCustom && match && isAdminUser) {
               if (cost === 0 || cost === 35 || (cost === 180 && match.factoryCostPerM2 !== 180)) {
                 cost = match.factoryCostPerM2;
               }
             }
-            if (cost === 0 && cloudUser?.role === 'admin') cost = match?.factoryCostPerM2 || 102.66;
+            if (cost === 0 && isAdminUser) cost = match?.factoryCostPerM2 || 102.66;
 
             return {
               id: m.id,
               name: m.name,
-              factoryCostPerM2: cloudUser?.role === 'admin' ? cost : 0,
+              factoryCostPerM2: isAdminUser ? cost : 0,
               wholesalePricePerM2:
-                m.wholesale_price_per_m2 !== null && m.wholesale_price_per_m2 !== undefined
-                  ? Number(m.wholesale_price_per_m2)
-                  : (cloudUser ? (match?.wholesalePricePerM2 || 0) : 0),
+                isApprovedResellerOrAdmin
+                  ? (m.wholesale_price_per_m2 !== null && m.wholesale_price_per_m2 !== undefined
+                      ? Number(m.wholesale_price_per_m2)
+                      : (match?.wholesalePricePerM2 || 0))
+                  : 0,
               suggestedPricePerM2: m.suggested_price_per_m2 !== null && m.suggested_price_per_m2 !== undefined ? Number(m.suggested_price_per_m2) : (match?.suggestedPricePerM2 || 0),
               style: m.style || match?.style || 'dourado',
               leadTimeDays: Number(m.lead_time_days ?? match?.leadTimeDays ?? 3),
@@ -1992,57 +2002,22 @@ export const StoreProvider = ({ children }) => {
               }
             }
           } else if (rpcErr) {
-            const errCode = rpcErr.code || '';
-            const isMissingRpc = errCode === 'PGRST202' || errCode === '42883' || (rpcErr.message || '').includes('does not exist');
-            if (!isMissingRpc) {
-              showNotification(`Erro ao criar pedido: ${rpcErr.message || 'Falha na validação do servidor.'}`, 'error');
-              return null;
-            }
-            console.warn('[create_reseller_order] RPC ainda não publicado no Supabase; usando fluxo legado.', rpcErr.message);
+            showNotification(`Erro ao criar pedido: ${rpcErr.message || 'Falha na validação transacional do servidor.'}`, 'error');
+            return null;
           }
         }
       } catch (rpcException) {
-        console.warn('[create_reseller_order] Exceção RPC:', rpcException);
+        showNotification(`Erro de comunicação ao registrar pedido no servidor: ${rpcException.message}`, 'error');
+        return null;
       }
     }
 
     if (shouldUseClientFallback) {
-      if (isWalletPay) {
-        const totalToPay = Number(orderData.total || orderData.wholesaleTotal || 0);
-        const debited = await deductWalletFunds({
-          amount: totalToPay,
-          orderId: newOrder.id,
-          description: `Débito Pedido ${newOrder.id} (${newOrder.marketplace || 'Envio Direto'})`
-        });
-        if (!debited) {
-          return null;
-        }
+      if (client) {
+        showNotification('Faça login com sua conta aprovada para registrar pedidos com validação do servidor.', 'error');
+        return null;
       }
       authoritativeOrder = newOrder;
-
-      // Sync to Supabase (apenas no fallback legado quando o RPC transacional ainda não existe)
-      syncToSupabase('orders', {
-        id: newOrder.id,
-        reseller_name: newOrder.resellerName,
-        reseller_email: newOrder.resellerEmail,
-        wholesale_total: Number(newOrder.wholesaleTotal) || 0,
-        shipping_total: Number(newOrder.shippingTotal) || 0,
-        total: Number(newOrder.total ?? newOrder.wholesaleTotal) || 0,
-        status: newOrder.status,
-        dispatch_mode: orderData.dispatchMode || 'marketplace_label',
-        marketplace: orderData.marketplace || null,
-        tracking_code: newOrder.trackingCode || null,
-        label_pdf_url: newOrder.labelPdf || null,
-        payment_method: newOrder.paymentMethod || 'pix',
-        mercado_pago_fee: Number(newOrder.mercadoPagoFee) || 0,
-        items: newOrder.items || [],
-        customer_name: (orderData.dispatchMode === 'marketplace_label' ? `Conforme Etiqueta (${orderData.marketplace || 'Marketplace'})` : (orderData.customerName || (newOrder.customerData && newOrder.customerData.name) || 'Cliente Final')),
-        customer_cpf: (newOrder.customerData && newOrder.customerData.cpf) || null,
-        customer_address: orderData.customerAddress || (newOrder.customerData && newOrder.customerData.address) || 'Endereço',
-        customer_city: orderData.customerCity || (newOrder.customerData && newOrder.customerData.city) || 'São Paulo',
-        customer_state: orderData.customerState || (newOrder.customerData && newOrder.customerData.state) || 'SP',
-        customer_zip: orderData.customerZip || (newOrder.customerData && newOrder.customerData.zip) || '01000-000'
-      });
     }
 
     setOrders((prev) => [authoritativeOrder, ...prev]);
